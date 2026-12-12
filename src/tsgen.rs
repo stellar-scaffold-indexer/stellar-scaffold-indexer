@@ -161,9 +161,9 @@ pub fn contract_module(contract_name: &str, decls: &[ScSpecEventV0]) -> String {
         out.push_str(&format!("export type {type_name} = {{\n{}\n}};\n\n", entries.join("\n")));
     }
     out.push_str(&format!(
-        "export const contractName = {};\n\n/** Query the indexer for `{contract_name}` events. */\nexport function {}(options?: IndexerOptions) {{\n  return createIndexerClient<{type_name}>(contractName, options);\n}}\n",
+        "export const contractName = {};\n\n/** Query the indexer for `{contract_name}` events. */\nexport function {}Events(options?: IndexerOptions) {{\n  return createIndexerClient<{type_name}>(contractName, options);\n}}\n",
         serde_json::to_string(contract_name).unwrap_or_default(),
-        format!("{}Events", camel(contract_name)),
+        camel(contract_name),
     ));
     out
 }

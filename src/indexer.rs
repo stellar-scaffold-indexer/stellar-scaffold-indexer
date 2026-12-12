@@ -205,12 +205,15 @@ pub fn short(id: &str) -> String {
 /// Polls every active contract, asking each RPC node for its ledger range
 /// once per round. How each contract's poll went is stored, so `status` can
 /// tell a stalled indexer from a current one.
+/// One contract and how polling it went.
+pub type PollResult = (ContractRow, Result<PollReport, String>);
+
 pub fn poll_all(
     db: &mut Db,
     rpc_for: &dyn Fn(&str) -> Box<dyn Rpc>,
     limit: u32,
     log: &mut dyn FnMut(String),
-) -> Result<Vec<(ContractRow, Result<PollReport, String>)>, String> {
+) -> Result<Vec<PollResult>, String> {
     let contracts = db.contracts(true)?;
     let mut out = Vec::new();
     let mut healths: std::collections::HashMap<String, Result<Health, String>> = Default::default();
@@ -259,7 +262,7 @@ pub(crate) mod tests {
             ledger_closed_at: "2026-12-11T00:00:00Z".into(),
             tx_hash: format!("{ledger:064x}"),
             in_successful_contract_call: true,
-            topic: vec![sym("transfer"), addr(1), addr(2)]
+            topic: [sym("transfer"), addr(1), addr(2)]
                 .iter()
                 .map(|t| t.to_xdr_base64(Limits::none()).unwrap())
                 .collect(),

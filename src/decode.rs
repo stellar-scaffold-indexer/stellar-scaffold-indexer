@@ -29,8 +29,12 @@ pub struct Decoded {
     pub fields: Map<String, Value>,
 }
 
+/// A declaration whose topics matched, with its topic params and its data
+/// params (each paired with the value found for it, if any).
+type Candidate<'a> = (&'a ScSpecEventV0, Vec<&'a ScSpecEventParamV0>, Vec<(&'a ScSpecEventParamV0, Option<&'a ScVal>)>);
+
 pub fn decode(decls: &[ScSpecEventV0], topics: &[ScVal], data: &ScVal) -> Option<Decoded> {
-    let mut loose: Vec<(&ScSpecEventV0, Vec<&ScSpecEventParamV0>, Vec<(&ScSpecEventParamV0, Option<&ScVal>)>)> = Vec::new();
+    let mut loose: Vec<Candidate> = Vec::new();
 
     for decl in decls {
         let Some(topic_params) = matches_topics(decl, topics) else {
