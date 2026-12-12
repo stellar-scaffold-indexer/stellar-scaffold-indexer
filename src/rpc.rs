@@ -139,6 +139,11 @@ impl HttpRpc {
     pub fn with_backoff(url: &str, base_delay: Duration, max_delay: Duration) -> Self {
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(30)))
+            // Never follow a redirect: it would send the configured RPC
+            // headers (an API key) to whatever host the answer names. A 3xx
+            // is reported as an error instead.
+            .max_redirects(0)
+            .max_redirects_will_error(false)
             // Read 429 and 5xx answers ourselves so their headers can be used.
             .http_status_as_error(false)
             .build()
@@ -235,8 +240,13 @@ impl HttpRpc {
             return Attempt::Retry { why, retry_after };
         }
         if !(200..300).contains(&status) {
+            let hint = if (300..400).contains(&status) {
+                " (redirects are not followed, so that RPC headers only go to the configured URL; use the final URL)"
+            } else {
+                ""
+            };
             return Attempt::Done(Err(RpcError::Other(format!(
-                "{method} to {}: HTTP {status}",
+                "{method} to {}: HTTP {status}{hint}",
                 self.shown()
             ))));
         }
@@ -593,6 +603,34 @@ mod tests {
                 .iter()
                 .any(|l| l.eq_ignore_ascii_case("authorization: Bearer s3cret")),
             "{lines:?}"
+        );
+    }
+
+    #[test]
+    fn a_redirect_is_not_followed_so_headers_never_reach_another_host() {
+        let (elsewhere, elsewhere_seen) = capturing_server(http(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            HEALTH_OK,
+        ));
+        let (url, first_seen) =
+            capturing_server(http("302 Found", &format!("Location: {elsewhere}\r\n"), ""));
+        let rpc = quick(&url).with_headers(vec![("X-Api-Key".into(), "HDRSECRET999".into())]);
+
+        let err = rpc.health().unwrap_err().to_string();
+
+        assert!(err.contains("HTTP 302"), "{err}");
+        assert!(err.contains("redirects are not followed"), "{err}");
+        // The node we configured got the header; the redirect target got nothing.
+        let sent = first_seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            sent.iter()
+                .any(|l| l.eq_ignore_ascii_case("x-api-key: HDRSECRET999"))
+        );
+        assert!(
+            elsewhere_seen
+                .recv_timeout(Duration::from_millis(500))
+                .is_err()
         );
     }
 
