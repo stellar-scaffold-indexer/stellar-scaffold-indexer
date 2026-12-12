@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Found by checking against a real contract on testnet: an event field of a `#[contracterror]` type arrives as an error value, `{"error": "Contract(2)", "code": 2}`, not as the enum's number. Contract errors now carry `code`, and the generated TypeScript types error enums that way (before, they were typed as a number union, which was wrong). Events already stored keep the JSON they were saved with (without `code`); nothing re-decodes them. To get the new shape for old events, delete `.scaffold-indexer/` and index again, which only works for history the node still holds.
+
 Security fixes.
 
 - The API no longer answers `Access-Control-Allow-Origin: *`. It refuses requests whose `Host` is not localhost on its port (DNS rebinding) and echoes only local or `--allow-origin` origins. New option `serve --allow-origin`. A page that was served from a non-local hostname, such as a Codespaces URL, is now refused.
