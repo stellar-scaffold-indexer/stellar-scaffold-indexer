@@ -23,7 +23,7 @@ This extension does that job once, inside the Scaffold build:
 cargo install --git https://github.com/stellar-scaffold-indexer/stellar-scaffold-indexer
 ```
 
-This puts `stellar-scaffold-indexer` on your `PATH`, where Scaffold finds it. It compiles from source, which took about 5.5 minutes on a modest machine (Linux, 2 build jobs).
+This puts `stellar-scaffold-indexer` on your `PATH`, where Scaffold finds it. It compiles from source, which took between 5.5 and 12 minutes on a modest machine (Linux, 2 build jobs; the longer time was with other builds running).
 
 ## Use
 
