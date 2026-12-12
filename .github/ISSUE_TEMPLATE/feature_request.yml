@@ -1,0 +1,20 @@
+name: Feature request
+description: Suggest a change or something new
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do that you cannot do today? A real situation is more useful than a general wish.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you would like
+      description: How it could work. Say what you would accept as "done".
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead today

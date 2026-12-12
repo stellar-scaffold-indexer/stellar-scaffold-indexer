@@ -1,0 +1,33 @@
+name: Bug report
+description: Something does not work, or the indexer shows wrong or missing data
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `stellar-scaffold-indexer status`
+      description: Paste it as it is. It shows gaps and polling errors. Remove anything private.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The release or commit you built (`stellar-scaffold-indexer --version` or `git rev-parse --short HEAD`).
+    validations:
+      required: true
+  - type: input
+    id: scaffold
+    attributes:
+      label: Scaffold CLI version and network
+      description: For example "stellar-scaffold 0.0.34, testnet". Say if the RPC is a public one or a provider.
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
