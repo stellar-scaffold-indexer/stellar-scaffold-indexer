@@ -155,11 +155,11 @@ Integers wider than 32 bits are decimal strings, bytes are hex, addresses are st
 
 ## Alternatives
 
-[SoroTrail](https://github.com/sorotrail/SoroTrail) is a more mature, general-purpose Soroban indexer: a Go service with Postgres, SQLite and ClickHouse backends, Docker images, multi-provider RPC failover, rate limiting, API keys, configurable CORS, an OpenAPI 3.1 spec, and a `replay` command that re-decodes old events because it stores the raw XDR next to the decoded JSON. Other projects build an explorer UI and alerting on top of it. If you need a production or hosted indexer, a database other than SQLite, alerting, or to re-decode history, use it. This project does not try to compete with that.
+[SoroTrail](https://github.com/sorotrail/SoroTrail) is a more mature, general-purpose Soroban indexer: a Go service documented with Postgres, SQLite and ClickHouse backends, Docker images, multi-provider RPC failover, rate limiting, API keys, configurable CORS, an OpenAPI 3.1 spec with generated Go and Python clients, and a `replay` command that re-decodes old events because it stores the raw XDR next to the decoded JSON. Other projects build an explorer UI and alerting on top of it. If you need a production or hosted indexer, a database other than SQLite, alerting, or to re-decode history, use it. This project does not try to compete with that.
 
 What this project is for: building with Scaffold and wanting events in your dev loop with no per-contract setup. The extension hooks into `stellar scaffold build`/`watch`, reads each deployed contract's event declarations from its own spec, tracks it from its deploy ledger, and writes a TypeScript client typed per contract (structs, enums, unions). Its API only answers localhost pages. The trade-offs are the ones in [Limits](#limits): one SQLite file, one poll loop, and stored events are not re-decoded by newer versions.
 
-Both projects were compared from their public documentation as of 2026-12-12; SoroTrail was not run here. Its README does not mention Scaffold, and its OpenAPI spec was not checked for per-contract event types. Check its current state yourself.
+Compared on 2026-12-12 from SoroTrail's documentation and source (commit `3ad74dc`). Its README does not mention Scaffold, and its generated clients come from one fixed API spec, so event payloads are not typed per contract. I built it, but could not run it end to end: started exactly as its README documents for SQLite (`DATABASE_URL=sqlite:./sorotrail.db`), the server exited with "connecting to postgres: cannot parse", and I had no Postgres to try. That may be a README that is ahead of the code. Check its current state yourself.
 
 ## Limits
 
