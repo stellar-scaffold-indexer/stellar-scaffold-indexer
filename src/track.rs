@@ -167,12 +167,7 @@ pub fn track(
 
     match Config::default().ts_out_dir(&options.project_root) {
         Some(dir) => {
-            write_ts(
-                &dir,
-                &row.name,
-                &decls,
-                options.port.unwrap_or(DEFAULT_PORT),
-            )?;
+            write_ts(&dir, &row.name, row.spec.as_deref(), options.port.unwrap_or(DEFAULT_PORT))?;
             let rel = dir.strip_prefix(&options.project_root).unwrap_or(&dir);
             out.push(format!("indexer: wrote {}/{}.ts", display(rel), row.name));
         }

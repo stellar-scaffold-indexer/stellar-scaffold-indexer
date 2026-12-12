@@ -150,7 +150,7 @@ Integers wider than 32 bits are decimal strings, bytes are hex, addresses are st
 
 - History older than the RPC node's retention window cannot be fetched; the indexer records it as a gap instead of pretending it is complete. A provider with longer retention gives a longer backfill.
 - Scaffold fires no hook for contracts pinned by `id`, so they are not tracked automatically: register each one with `track`. The extension does not read `scaffold.yml` to find them.
-- User-defined types inside events (structs, enums, unions) are decoded to plain JSON and typed as `unknown` in TypeScript.
+- User-defined types inside events are written into the TypeScript client when the contract's spec defines them: structs become interfaces (tuple structs, arrays), enums a union of their numbers, unions `["Case", ...values]` tuples. A type the spec does not define stays `unknown`.
 - One poll loop and a single-threaded HTTP server: sized for development and small apps.
 
 ## Develop

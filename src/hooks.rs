@@ -173,7 +173,7 @@ pub fn post_deploy(ctx: &DeployContext, rpc: &dyn Rpc) -> Result<Vec<String>, St
     ));
 
     if let Some(dir) = cfg.ts_out_dir(root) {
-        write_ts(&dir, &row.name, &decls, cfg.port.unwrap_or(DEFAULT_PORT))?;
+        write_ts(&dir, &row.name, row.spec.as_deref(), cfg.port.unwrap_or(DEFAULT_PORT))?;
         let rel = dir.strip_prefix(root).unwrap_or(&dir);
         out.push(format!(
             "indexer: wrote {}/{}.ts",
@@ -186,12 +186,10 @@ pub fn post_deploy(ctx: &DeployContext, rpc: &dyn Rpc) -> Result<Vec<String>, St
     Ok(out)
 }
 
-pub fn write_ts(
-    dir: &Path,
-    name: &str,
-    decls: &[stellar_xdr::ScSpecEventV0],
-    port: u16,
-) -> Result<(), String> {
+/// Writes `client.ts` and `<name>.ts`, typed from the contract's spec section.
+pub fn write_ts(dir: &Path, name: &str, spec_section: Option<&[u8]>, port: u16) -> Result<(), String> {
+    let entries = spec::entries_from_section(spec_section);
+    let decls = spec::events(&entries);
     std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     let write = |file: &str, body: String| {
         let p = dir.join(file);
@@ -201,7 +199,7 @@ pub fn write_ts(
         "client.ts",
         tsgen::client_module(&format!("http://127.0.0.1:{port}")),
     )?;
-    write(&format!("{name}.ts"), tsgen::contract_module(name, decls))
+    write(&format!("{name}.ts"), tsgen::contract_module(name, &decls, &entries))
 }
 
 pub fn run_post_deploy(input: &str) -> Result<Vec<String>, String> {
