@@ -39,8 +39,8 @@ This puts `stellar-scaffold-indexer` on your `PATH`, where Scaffold finds it.
 2. Build or watch as usual. After each contract is deployed you will see:
 
    ```
-   indexer: tracking guess_the_number (CDTB…X2QA) on testnet from ledger 1234567; 2 event declarations
-   indexer: wrote app-lib/indexer/guess_the_number.ts
+   indexer: tracking guess-the-number (CDTB…X2QA) on testnet from ledger 1234567; 2 event declarations
+   indexer: wrote app-lib/indexer/guess-the-number.ts
    ```
 
 3. Run the indexer next to `stellar scaffold watch` (for example in the same `concurrently` script as the dev server):
@@ -52,7 +52,7 @@ This puts `stellar-scaffold-indexer` on your `PATH`, where Scaffold finds it.
 4. Query from the frontend:
 
    ```ts
-   import { guessTheNumberEvents } from "../app-lib/indexer/guess_the_number";
+   import { guessTheNumberEvents } from "../app-lib/indexer/guess-the-number";
 
    const events = guessTheNumberEvents();
    const { events: guesses, next } = await events.listByName("Guessed", { order: "desc", limit: 20 });
@@ -146,7 +146,11 @@ Integers wider than 32 bits are decimal strings, bytes are hex, addresses are st
 | Contract already deployed when the extension was added | The oldest ledger the RPC node holds, so the retained history is backfilled. |
 | Upgrade, or an unchanged contract already tracked | Where it left off. |
 
-## Limits (v0.1)
+## Alternatives
+
+[SoroTrail](https://github.com/sorotrail/SoroTrail) is a more mature, general-purpose Soroban indexer (a Go service with Postgres, SQLite and ClickHouse backends, Docker images, RPC failover and rate limiting, per its README when this was written). If you need a production or hosted indexer, or a database other than SQLite, use it. This project does not try to compete with that: it is for the case where you build with Scaffold and want events in your dev loop with no per-contract setup, history that survives restarts, and a TypeScript client generated from your contract's own spec. As far as I could find it has no Scaffold integration and no TypeScript client generator, but check its current state yourself.
+
+## Limits
 
 - History older than the RPC node's retention window cannot be fetched; the indexer records it as a gap instead of pretending it is complete. A provider with longer retention gives a longer backfill.
 - Scaffold fires no hook for contracts pinned by `id`, so they are not tracked automatically: register each one with `track`. The extension does not read `scaffold.yml` to find them.
@@ -157,7 +161,11 @@ Integers wider than 32 bits are decimal strings, bytes are hex, addresses are st
 
 ```sh
 cargo test
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
 ```
+
+Rust 1.88 or newer is required. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 The tests run the poll loop against a fake RPC node that follows stellar-rpc's `getEvents` window and cursor rules, including the retention edge cases.
 
