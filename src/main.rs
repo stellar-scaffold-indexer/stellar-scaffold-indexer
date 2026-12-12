@@ -180,6 +180,15 @@ fn sync_once(db: &mut Db) {
     }
 }
 
+fn ago(secs: u64) -> String {
+    match secs {
+        0..=89 => format!("{secs}s"),
+        90..=5399 => format!("{}m", secs / 60),
+        5400..=172_799 => format!("{}h", secs / 3600),
+        _ => format!("{}d", secs / 86_400),
+    }
+}
+
 fn print_status(db: &Db) -> Result<(), String> {
     let rows = db.contracts(false)?;
     if rows.is_empty() {
@@ -199,6 +208,19 @@ fn print_status(db: &Db) -> Result<(), String> {
         );
         if let Some(n) = &c.note {
             println!("    {n}");
+        }
+        let poll = db.poll_status(&c.contract_id)?;
+        if let Some(err) = &poll.last_error {
+            println!("    POLLING FAILS: {err}");
+            match poll.last_ok_at {
+                Some(t) => println!("    last good poll: {} ago, so the data may be stale", ago(db::now().saturating_sub(t))),
+                None => println!("    no poll has worked yet"),
+            }
+        } else if let (Some(node), Some(done)) = (poll.node_latest_ledger, c.scanned_through) {
+            let lag = node.saturating_sub(done);
+            if lag > 0 {
+                println!("    {lag} ledgers behind the node (it was at {node} at the last poll)");
+            }
         }
         for g in gaps {
             println!("    GAP ledgers {}-{}: {}", g.from_ledger, g.to_ledger, g.reason);

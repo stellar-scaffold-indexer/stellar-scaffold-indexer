@@ -66,6 +66,15 @@ export interface ContractStatus {{
   note: string | null;
   scannedThrough: number | null;
   eventCount: number;
+  /** Why the latest poll failed, or null. Non-null means the stored data may be stale. */
+  lastError: string | null;
+  /** Unix seconds of the last poll that worked, or null if none has yet. */
+  lastOkAt: number | null;
+  lastPollAt: number | null;
+  /** The node's latest ledger at the last good poll. */
+  nodeLatestLedger: number | null;
+  /** How many ledgers the stored history trails the node by, or null if unknown. */
+  lagLedgers: number | null;
   /** Ledger ranges the indexer could not read. Non-empty means history is incomplete. */
   gaps: Gap[];
 }}

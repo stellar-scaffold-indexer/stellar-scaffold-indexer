@@ -81,6 +81,12 @@ fn status(db: &Db, contract: Option<&str>) -> Res {
     let mut out = Vec::new();
     for c in rows {
         let gaps = db.gaps(&c.contract_id).map_err(|e| (500, e))?;
+        let poll = db.poll_status(&c.contract_id).map_err(|e| (500, e))?;
+        // How far behind the node the stored history is, as of the last good poll.
+        let lag = match (poll.node_latest_ledger, c.scanned_through) {
+            (Some(node), Some(done)) => Some(node.saturating_sub(done)),
+            _ => None,
+        };
         out.push(json!({
             "name": c.name,
             "contractId": c.contract_id,
@@ -88,6 +94,11 @@ fn status(db: &Db, contract: Option<&str>) -> Res {
             "active": c.active,
             "note": c.note,
             "scannedThrough": c.scanned_through,
+            "lastPollAt": poll.last_poll_at,
+            "lastOkAt": poll.last_ok_at,
+            "lastError": poll.last_error,
+            "nodeLatestLedger": poll.node_latest_ledger,
+            "lagLedgers": lag,
             "eventCount": db.event_count(&c.contract_id).map_err(|e| (500, e))?,
             "gaps": gaps.iter().map(|g| json!({
                 "fromLedger": g.from_ledger, "toLedger": g.to_ledger, "reason": g.reason, "detectedAt": g.detected_at,
@@ -230,6 +241,31 @@ mod tests {
         assert_eq!(handle(&db, &Method::Get, "/events?contract=nope").0, 404);
         assert_eq!(handle(&db, &Method::Get, "/events?contract=token&order=up").0, 400);
         assert_eq!(handle(&db, &Method::Post, "/events").0, 405);
+    }
+
+    #[test]
+    fn status_shows_whether_the_indexer_is_failing_or_behind() {
+        let db = db_with_events();
+        let status = |db: &Db| handle(db, &Method::Get, "/status").1["contracts"][0].clone();
+
+        // Nothing polled through the loop yet: no claims either way.
+        let s = status(&db);
+        assert_eq!(s["lastError"], Value::Null);
+        assert_eq!(s["lagLedgers"], Value::Null);
+
+        db.record_poll_error(CID, "getEvents to https://rpc: connection refused").unwrap();
+        let s = status(&db);
+        assert_eq!(s["lastError"], "getEvents to https://rpc: connection refused");
+        assert!(s["lastPollAt"].is_u64());
+        assert_eq!(s["lastOkAt"], Value::Null);
+
+        // A good poll clears the error. The node is at ledger 260 and the
+        // stored history reaches 200, so the indexer is 60 ledgers behind.
+        db.record_poll_ok(CID, 260).unwrap();
+        let s = status(&db);
+        assert_eq!(s["lastError"], Value::Null);
+        assert_eq!(s["nodeLatestLedger"], 260);
+        assert_eq!(s["lagLedgers"], 60);
     }
 
     #[test]

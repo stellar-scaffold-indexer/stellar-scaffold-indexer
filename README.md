@@ -91,7 +91,7 @@ All accept `--project <dir>` and `--db <path>`.
 Localhost only, JSON, CORS open for local dev servers.
 
 - `GET /events?contract=<name or id>` with optional `name=<declaration>` (the event struct's name, matched without regard to case), `after=<event id>`, `limit=<1-1000, default 100>`, `order=asc|desc`, `all=true` (include earlier deployments of that name). Returns `{ events, next }`; pass `next` as `after` for the next page.
-- `GET /status[?contract=<name or id>]` returns each deployment's progress, event count and gaps.
+- `GET /status[?contract=<name or id>]` returns each deployment's progress, event count and gaps, and whether the indexer is healthy: `lastError` (null when the latest poll worked), `lastOkAt` and `lastPollAt` (unix seconds), `nodeLatestLedger` and `lagLedgers` (how far the stored history trails the node). A non-null `lastError`, a growing `lagLedgers` or any entry in `gaps` means the history you are reading may be incomplete or stale.
 - `GET /health`
 
 Each event:
