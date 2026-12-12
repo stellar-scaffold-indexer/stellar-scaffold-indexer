@@ -1,14 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
-Found by checking against a real contract on testnet: an event field of a `#[contracterror]` type arrives as an error value, `{"error": "Contract(2)", "code": 2}`, not as the enum's number. Contract errors now carry `code`, and the generated TypeScript types error enums that way (before, they were typed as a number union, which was wrong). Events already stored keep the JSON they were saved with (without `code`); nothing re-decodes them. To get the new shape for old events, delete `.scaffold-indexer/` and index again, which only works for history the node still holds.
+Security fixes, and two bugs found by checking against real contracts on testnet and a fresh Scaffold app.
 
-Security fixes.
-
-- The API no longer answers `Access-Control-Allow-Origin: *`. It refuses requests whose `Host` is not localhost on its port (DNS rebinding) and echoes only local or `--allow-origin` origins. New option `serve --allow-origin`. A page that was served from a non-local hostname, such as a Codespaces URL, is now refused.
-- RPC URLs are never printed with their path, query or credentials, in error messages, `status`, `/status`, the startup notice or Scaffold's error output.
-- Database schema 3 clears poll errors stored by earlier versions, which could contain an RPC URL with a key. A database upgraded to schema 3 cannot be opened by 0.2.0.
+- Error enums: an event field of a `#[contracterror]` type arrives as an error value, `{"error": "Contract(2)", "code": 2}`, not as the enum's number. Contract errors now carry `code`, and the generated TypeScript types error enums that way (before, they were typed as a number union, which was wrong). Events already stored keep the JSON they were saved with (without `code`); nothing re-decodes them. To get the new shape for old events, delete `.scaffold-indexer/` and index again, which only works for history the node still holds.
+- `track --from-scaffold`: when several names are pinned to the same contract id (the Scaffold template does this with its placeholder id), the id is tracked once under the first name and the others are reported, instead of the last name silently replacing it.
+- Security: the API no longer answers `Access-Control-Allow-Origin: *`. It refuses requests whose `Host` is not localhost on its port (DNS rebinding) and echoes only local or `--allow-origin` origins. New option `serve --allow-origin`. A page that was served from a non-local hostname, such as a Codespaces URL, is now refused.
+- Security: RPC URLs are never printed with their path, query or credentials, in error messages, `status`, `/status`, the startup notice or Scaffold's error output.
+- Security: database schema 3 clears poll errors stored by earlier versions, which could contain an RPC URL with a key. A database upgraded to schema 3 cannot be opened by 0.2.0.
 
 ## 0.2.0
 
