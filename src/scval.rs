@@ -7,7 +7,9 @@
 
 use num_bigint::{BigInt, BigUint};
 use serde_json::{Map, Value, json};
-use stellar_xdr::{Int128Parts, Int256Parts, ScMap, ScSpecTypeDef, ScVal, UInt128Parts, UInt256Parts};
+use stellar_xdr::{
+    Int128Parts, Int256Parts, ScMap, ScSpecTypeDef, ScVal, UInt128Parts, UInt256Parts,
+};
 
 pub fn to_json(v: &ScVal) -> Value {
     match v {
@@ -35,7 +37,9 @@ pub fn to_json(v: &ScVal) -> Value {
         ScVal::Map(m) => map_to_json(m.as_ref()),
         ScVal::Address(a) => Value::String(a.to_string()),
         ScVal::ContractInstance(_) => json!({ "unsupported": "contract_instance" }),
-        ScVal::LedgerKeyContractInstance => json!({ "unsupported": "ledger_key_contract_instance" }),
+        ScVal::LedgerKeyContractInstance => {
+            json!({ "unsupported": "ledger_key_contract_instance" })
+        }
         ScVal::LedgerKeyNonce(_) => json!({ "unsupported": "ledger_key_nonce" }),
         ScVal::ExecutableTag(s) => json!({ "executable_tag": s.0.to_utf8_string_lossy() }),
     }
@@ -130,7 +134,11 @@ pub fn typed_json(v: &ScVal, ty: &ScSpecTypeDef) -> Result<Value, String> {
     if ok {
         Ok(to_json(v))
     } else {
-        Err(format!("value {} does not fit type {}", val_kind(v), type_name(ty)))
+        Err(format!(
+            "value {} does not fit type {}",
+            val_kind(v),
+            type_name(ty)
+        ))
     }
 }
 
@@ -177,24 +185,45 @@ mod tests {
 
     #[test]
     fn wide_numbers_become_decimal_strings() {
-        let neg = ScVal::I128(Int128Parts { hi: -1, lo: u64::MAX - 4 });
+        let neg = ScVal::I128(Int128Parts {
+            hi: -1,
+            lo: u64::MAX - 4,
+        });
         assert_eq!(to_json(&neg), json!("-5"));
         let big = ScVal::U128(UInt128Parts { hi: 1, lo: 0 });
         assert_eq!(to_json(&big), json!("18446744073709551616"));
-        let i256 = ScVal::I256(Int256Parts { hi_hi: -1, hi_lo: u64::MAX, lo_hi: u64::MAX, lo_lo: u64::MAX });
+        let i256 = ScVal::I256(Int256Parts {
+            hi_hi: -1,
+            hi_lo: u64::MAX,
+            lo_hi: u64::MAX,
+            lo_lo: u64::MAX,
+        });
         assert_eq!(to_json(&i256), json!("-1"));
-        assert_eq!(to_json(&ScVal::U64(u64::MAX)), json!("18446744073709551615"));
+        assert_eq!(
+            to_json(&ScVal::U64(u64::MAX)),
+            json!("18446744073709551615")
+        );
         assert_eq!(to_json(&ScVal::U32(7)), json!(7));
     }
 
     #[test]
     fn symbol_keyed_maps_become_objects() {
         let m = ScVal::Map(Some(ScMap(
-            vec![ScMapEntry { key: sym("amount"), val: ScVal::U32(3) }].try_into().unwrap(),
+            vec![ScMapEntry {
+                key: sym("amount"),
+                val: ScVal::U32(3),
+            }]
+            .try_into()
+            .unwrap(),
         )));
         assert_eq!(to_json(&m), json!({ "amount": 3 }));
         let m = ScVal::Map(Some(ScMap(
-            vec![ScMapEntry { key: ScVal::U32(1), val: ScVal::Bool(true) }].try_into().unwrap(),
+            vec![ScMapEntry {
+                key: ScVal::U32(1),
+                val: ScVal::Bool(true),
+            }]
+            .try_into()
+            .unwrap(),
         )));
         assert_eq!(to_json(&m), json!([[1, true]]));
     }
@@ -202,10 +231,19 @@ mod tests {
     #[test]
     fn typed_conversion_rejects_wrong_types() {
         assert!(typed_json(&ScVal::U32(1), &ScSpecTypeDef::I128).is_err());
-        assert_eq!(typed_json(&ScVal::Void, &ScSpecTypeDef::Option(Box::new(
-            stellar_xdr::ScSpecTypeOption { value_type: Box::new(ScSpecTypeDef::U32) }
-        ))).unwrap(), Value::Null);
-        let v = ScVal::Vec(Some(ScVec(vec![ScVal::U32(1), ScVal::U32(2)].try_into().unwrap())));
+        assert_eq!(
+            typed_json(
+                &ScVal::Void,
+                &ScSpecTypeDef::Option(Box::new(stellar_xdr::ScSpecTypeOption {
+                    value_type: Box::new(ScSpecTypeDef::U32)
+                }))
+            )
+            .unwrap(),
+            Value::Null
+        );
+        let v = ScVal::Vec(Some(ScVec(
+            vec![ScVal::U32(1), ScVal::U32(2)].try_into().unwrap(),
+        )));
         let ty = ScSpecTypeDef::Vec(Box::new(stellar_xdr::ScSpecTypeVec {
             element_type: Box::new(ScSpecTypeDef::U32),
         }));

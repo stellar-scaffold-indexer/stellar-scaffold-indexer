@@ -68,16 +68,28 @@ pub fn resolve_network(
     Ok((rpc.to_string(), passphrase.to_string()))
 }
 
-pub fn track(db: &Db, rpc: &dyn Rpc, target: &Target, options: &Options) -> Result<Vec<String>, String> {
+pub fn track(
+    db: &Db,
+    rpc: &dyn Rpc,
+    target: &Target,
+    options: &Options,
+) -> Result<Vec<String>, String> {
     match ScAddress::from_str(&target.contract_id) {
         Ok(ScAddress::Contract(_)) => {}
-        _ => return Err(format!("{:?} is not a contract id (it starts with C and has 56 characters)", target.contract_id)),
+        _ => {
+            return Err(format!(
+                "{:?} is not a contract id (it starts with C and has 56 characters)",
+                target.contract_id
+            ));
+        }
     }
     let mut out = Vec::new();
 
     let code = match &options.wasm {
         Some(bytes) => ContractCode::Wasm(bytes.clone()),
-        None => rpc.contract_code(&target.contract_id).map_err(|e| e.to_string())?,
+        None => rpc
+            .contract_code(&target.contract_id)
+            .map_err(|e| e.to_string())?,
     };
     let section = match code {
         ContractCode::Wasm(wasm) => match spec::spec_section(&wasm) {
@@ -138,7 +150,11 @@ pub fn track(db: &Db, rpc: &dyn Rpc, target: &Target, options: &Options) -> Resu
     };
     db.upsert_contract(&row)?;
     for old in db.retire_others(&row)? {
-        out.push(format!("indexer: stopped tracking the previous {} deployment {}", row.name, short(&old)));
+        out.push(format!(
+            "indexer: stopped tracking the previous {} deployment {}",
+            row.name,
+            short(&old)
+        ));
     }
     out.push(format!(
         "indexer: tracking {} ({}) on {} {from}; {} event declaration{}",
@@ -151,12 +167,18 @@ pub fn track(db: &Db, rpc: &dyn Rpc, target: &Target, options: &Options) -> Resu
 
     match Config::default().ts_out_dir(&options.project_root) {
         Some(dir) => {
-            write_ts(&dir, &row.name, &decls, options.port.unwrap_or(DEFAULT_PORT))?;
+            write_ts(
+                &dir,
+                &row.name,
+                &decls,
+                options.port.unwrap_or(DEFAULT_PORT),
+            )?;
             let rel = dir.strip_prefix(&options.project_root).unwrap_or(&dir);
             out.push(format!("indexer: wrote {}/{}.ts", display(rel), row.name));
         }
         None => out.push(
-            "indexer: no app-lib folder in this project, so no TypeScript client was written".into(),
+            "indexer: no app-lib folder in this project, so no TypeScript client was written"
+                .into(),
         ),
     }
     Ok(out)
@@ -188,8 +210,16 @@ pub fn track_pinned(
                 rpc_url: network.rpc_url.clone(),
                 network_passphrase: network.passphrase.clone(),
             };
-            let options = Options { from_ledger: options.from_ledger, wasm: None, project_root: options.project_root.clone(), port: options.port };
-            PinnedOutcome { name: p.name.clone(), result: track(db, rpc.as_ref(), &target, &options) }
+            let options = Options {
+                from_ledger: options.from_ledger,
+                wasm: None,
+                project_root: options.project_root.clone(),
+                port: options.port,
+            };
+            PinnedOutcome {
+                name: p.name.clone(),
+                result: track(db, rpc.as_ref(), &target, &options),
+            }
         })
         .collect()
 }
@@ -202,8 +232,8 @@ fn display(p: &Path) -> String {
 mod tests {
     use super::*;
     use crate::decode::tests::transfer_decl;
-    use crate::indexer::tests::{CID, FakeNode, transfer_event};
     use crate::indexer::poll_contract;
+    use crate::indexer::tests::{CID, FakeNode, transfer_event};
     use crate::rpc::Rpc;
     use stellar_xdr::{Limits, ScSpecEntry, WriteXdr};
 
@@ -223,7 +253,9 @@ mod tests {
     /// A minimal Wasm module whose only content is a `contractspecv0`
     /// section declaring the SEP-41 `Transfer` event.
     pub(crate) fn wasm_with_transfer_spec() -> Vec<u8> {
-        let spec = ScSpecEntry::EventV0(transfer_decl()).to_xdr(Limits::none()).unwrap();
+        let spec = ScSpecEntry::EventV0(transfer_decl())
+            .to_xdr(Limits::none())
+            .unwrap();
         let name = spec::SPEC_SECTION.as_bytes();
         let mut payload = leb(name.len());
         payload.extend_from_slice(name);
@@ -253,7 +285,9 @@ mod tests {
     }
 
     fn node_with_code(code: Option<ContractCode>) -> FakeNode {
-        let events = (0..4).map(|i| transfer_event(1_000 + i * 10, 1, i as i64)).collect();
+        let events = (0..4)
+            .map(|i| transfer_event(1_000 + i * 10, 1, i as i64))
+            .collect();
         let mut node = FakeNode::new(events, 500, 2_000);
         node.code = code;
         node
@@ -265,15 +299,40 @@ mod tests {
         let node = node_with_code(Some(ContractCode::Wasm(wasm_with_transfer_spec())));
         let db = Db::memory();
 
-        let out = track(&db, &node, &target(), &Options { project_root: root.clone(), ..Default::default() }).unwrap();
-        assert!(out.iter().any(|l| l.contains("from the oldest ledger the node holds; 1 event declaration")), "{out:?}");
+        let out = track(
+            &db,
+            &node,
+            &target(),
+            &Options {
+                project_root: root.clone(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            out.iter()
+                .any(|l| l.contains("from the oldest ledger the node holds; 1 event declaration")),
+            "{out:?}"
+        );
         assert!(root.join("app-lib/indexer/token.ts").is_file());
 
         // Indexing then works like for a contract the hook registered.
         let mut db = db;
-        poll_contract(&mut db, &node, node.health().unwrap(), CID, 100, &mut |_| {}).unwrap();
+        poll_contract(
+            &mut db,
+            &node,
+            node.health().unwrap(),
+            CID,
+            100,
+            &mut |_| {},
+        )
+        .unwrap();
         let events = db
-            .events(&crate::db::EventQuery { contract_ids: vec![CID.into()], limit: 100, ..Default::default() })
+            .events(&crate::db::EventQuery {
+                contract_ids: vec![CID.into()],
+                limit: 100,
+                ..Default::default()
+            })
             .unwrap();
         assert_eq!(events.len(), 4);
         assert_eq!(events[0].name.as_deref(), Some("Transfer"));
@@ -289,7 +348,10 @@ mod tests {
             ..Default::default()
         };
         let out = track(&db, &node, &target(), &options).unwrap();
-        assert!(out.iter().any(|l| l.contains("1 event declaration")), "{out:?}");
+        assert!(
+            out.iter().any(|l| l.contains("1 event declaration")),
+            "{out:?}"
+        );
         assert!(db.contract(CID).unwrap().unwrap().spec.is_some());
     }
 
@@ -298,12 +360,24 @@ mod tests {
         let node = node_with_code(Some(ContractCode::Wasm(wasm_with_transfer_spec())));
         let mut db = Db::memory();
         let root = project("positions");
-        let with = |from_ledger| Options { from_ledger, project_root: root.clone(), ..Default::default() };
+        let with = |from_ledger| Options {
+            from_ledger,
+            project_root: root.clone(),
+            ..Default::default()
+        };
 
         track(&db, &node, &target(), &with(Some(900))).unwrap();
         assert_eq!(db.contract(CID).unwrap().unwrap().start_ledger, Some(900));
 
-        poll_contract(&mut db, &node, node.health().unwrap(), CID, 100, &mut |_| {}).unwrap();
+        poll_contract(
+            &mut db,
+            &node,
+            node.health().unwrap(),
+            CID,
+            100,
+            &mut |_| {},
+        )
+        .unwrap();
         let done = db.contract(CID).unwrap().unwrap();
         assert!(done.scanned_through.unwrap() >= 1_030);
 
@@ -311,7 +385,11 @@ mod tests {
         let mut renamed = target();
         renamed.name = "usdc".into();
         let out = track(&db, &node, &renamed, &with(None)).unwrap();
-        assert!(out.iter().any(|l| l.contains("continuing where it left off")), "{out:?}");
+        assert!(
+            out.iter()
+                .any(|l| l.contains("continuing where it left off")),
+            "{out:?}"
+        );
         let again = db.contract(CID).unwrap().unwrap();
         assert_eq!(again.name, "usdc");
         assert_eq!(again.start_ledger, done.start_ledger);
@@ -327,9 +405,24 @@ mod tests {
     fn a_stellar_asset_contract_is_tracked_undecoded_and_says_so() {
         let node = node_with_code(Some(ContractCode::StellarAsset));
         let db = Db::memory();
-        let out = track(&db, &node, &target(), &Options { project_root: project("sac"), ..Default::default() }).unwrap();
-        assert!(out.iter().any(|l| l.contains("Stellar Asset Contract")), "{out:?}");
-        assert!(out.iter().any(|l| l.contains("0 event declarations")), "{out:?}");
+        let out = track(
+            &db,
+            &node,
+            &target(),
+            &Options {
+                project_root: project("sac"),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            out.iter().any(|l| l.contains("Stellar Asset Contract")),
+            "{out:?}"
+        );
+        assert!(
+            out.iter().any(|l| l.contains("0 event declarations")),
+            "{out:?}"
+        );
         assert!(db.contract(CID).unwrap().unwrap().spec.is_none());
     }
 
@@ -337,7 +430,16 @@ mod tests {
     fn an_unknown_contract_is_an_error_and_stores_nothing() {
         let node = node_with_code(None);
         let db = Db::memory();
-        let err = track(&db, &node, &target(), &Options { project_root: project("nope"), ..Default::default() }).unwrap_err();
+        let err = track(
+            &db,
+            &node,
+            &target(),
+            &Options {
+                project_root: project("nope"),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
         assert!(err.contains("not found"), "{err}");
         assert!(db.contract(CID).unwrap().is_none());
     }
@@ -346,7 +448,11 @@ mod tests {
     fn something_that_is_not_a_contract_id_is_refused_up_front() {
         let node = node_with_code(None);
         let db = Db::memory();
-        for bad in ["", "nonsense", "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7"] {
+        for bad in [
+            "",
+            "nonsense",
+            "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN7",
+        ] {
             let mut t = target();
             t.contract_id = bad.into();
             let err = track(&db, &node, &t, &Options::default()).unwrap_err();
@@ -360,8 +466,21 @@ mod tests {
         std::fs::remove_dir_all(root.join("app-lib")).unwrap();
         let node = node_with_code(Some(ContractCode::Wasm(wasm_with_transfer_spec())));
         let db = Db::memory();
-        let out = track(&db, &node, &target(), &Options { project_root: root.clone(), ..Default::default() }).unwrap();
-        assert!(out.iter().any(|l| l.contains("no TypeScript client was written")), "{out:?}");
+        let out = track(
+            &db,
+            &node,
+            &target(),
+            &Options {
+                project_root: root.clone(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert!(
+            out.iter()
+                .any(|l| l.contains("no TypeScript client was written")),
+            "{out:?}"
+        );
         assert!(!root.join("app-lib").exists());
     }
 
@@ -369,7 +488,9 @@ mod tests {
     fn contracts_a_scaffold_network_pins_are_all_tracked_and_one_failure_does_not_stop_the_rest() {
         use crate::indexer::tests::Shared;
         use crate::scaffold::Pinned;
-        let node = std::rc::Rc::new(node_with_code(Some(ContractCode::Wasm(wasm_with_transfer_spec()))));
+        let node = std::rc::Rc::new(node_with_code(Some(ContractCode::Wasm(
+            wasm_with_transfer_spec(),
+        ))));
         let db = Db::memory();
         let shared = node.clone();
         let rpc_for = move |_: &str| -> Box<dyn Rpc> { Box::new(Shared(shared.clone())) };
@@ -379,26 +500,53 @@ mod tests {
             passphrase: "Test SDF Network ; September 2015".into(),
             headers: vec![],
             pinned: vec![
-                Pinned { name: "token".into(), contract_id: CID.into() },
-                Pinned { name: "broken".into(), contract_id: "not-an-id".into() },
+                Pinned {
+                    name: "token".into(),
+                    contract_id: CID.into(),
+                },
+                Pinned {
+                    name: "broken".into(),
+                    contract_id: "not-an-id".into(),
+                },
             ],
         };
-        let options = Options { project_root: project("pinned-set"), ..Default::default() };
+        let options = Options {
+            project_root: project("pinned-set"),
+            ..Default::default()
+        };
 
         let outcomes = track_pinned(&db, &rpc_for, &network, &options);
         assert_eq!(outcomes.len(), 2);
         assert!(outcomes[0].result.is_ok());
-        assert!(outcomes[1].result.as_ref().unwrap_err().contains("not a contract id"));
+        assert!(
+            outcomes[1]
+                .result
+                .as_ref()
+                .unwrap_err()
+                .contains("not a contract id")
+        );
 
         // The good one is stored under the Scaffold network's name, so the
         // hook-registered and pinned contracts of one network share an `env`.
         let row = db.contract(CID).unwrap().unwrap();
         assert_eq!((row.name.as_str(), row.env.as_str()), ("token", "testnet"));
-        assert!(options.project_root.join("app-lib/indexer/token.ts").is_file());
+        assert!(
+            options
+                .project_root
+                .join("app-lib/indexer/token.ts")
+                .is_file()
+        );
 
         // Running it again is harmless: progress is kept.
         let again = track_pinned(&db, &rpc_for, &network, &options);
-        assert!(again[0].result.as_ref().unwrap().iter().any(|l| l.contains("continuing where it left off")));
+        assert!(
+            again[0]
+                .result
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|l| l.contains("continuing where it left off"))
+        );
     }
 
     #[test]
@@ -406,19 +554,33 @@ mod tests {
         let (rpc, pass) = resolve_network("testnet", None, None).unwrap();
         assert_eq!(rpc, "https://soroban-testnet.stellar.org");
         assert_eq!(pass, "Test SDF Network ; September 2015");
-        assert_eq!(resolve_network("local", None, None).unwrap().0, "http://localhost:8000/rpc");
+        assert_eq!(
+            resolve_network("local", None, None).unwrap().0,
+            "http://localhost:8000/rpc"
+        );
         // An explicit URL wins over the default.
-        assert_eq!(resolve_network("testnet", Some("https://x"), None).unwrap().0, "https://x");
+        assert_eq!(
+            resolve_network("testnet", Some("https://x"), None)
+                .unwrap()
+                .0,
+            "https://x"
+        );
         // No public default for these: the user must choose a provider.
         let err = resolve_network("mainnet", None, None).unwrap_err();
         assert!(err.contains("--rpc-url"), "{err}");
         assert_eq!(
-            resolve_network("mainnet", Some("https://p"), None).unwrap().1,
+            resolve_network("mainnet", Some("https://p"), None)
+                .unwrap()
+                .1,
             "Public Global Stellar Network ; September 2015"
         );
         assert!(resolve_network("futurenet", None, None).is_err());
         // A custom network needs both.
-        assert!(resolve_network("testnet-dev", Some("https://x"), None).unwrap_err().contains("--passphrase"));
+        assert!(
+            resolve_network("testnet-dev", Some("https://x"), None)
+                .unwrap_err()
+                .contains("--passphrase")
+        );
         assert!(resolve_network("testnet-dev", Some("https://x"), Some("My Net")).is_ok());
     }
 }

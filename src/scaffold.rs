@@ -36,9 +36,14 @@ pub struct Pinned {
 /// Parses the JSON printed by `stellar-scaffold config show --json`.
 pub fn parse(json: &str) -> Result<Resolved, String> {
     // Anything before the JSON object (a log line, say) is not part of it.
-    let start = json.find('{').ok_or("the Scaffold config output has no JSON in it")?;
-    let v: Value = serde_json::from_str(&json[start..]).map_err(|e| format!("unreadable Scaffold config output: {e}"))?;
-    let network = v.get("network").ok_or("the Scaffold config has no network section")?;
+    let start = json
+        .find('{')
+        .ok_or("the Scaffold config output has no JSON in it")?;
+    let v: Value = serde_json::from_str(&json[start..])
+        .map_err(|e| format!("unreadable Scaffold config output: {e}"))?;
+    let network = v
+        .get("network")
+        .ok_or("the Scaffold config has no network section")?;
     let text = |key: &str| -> Result<String, String> {
         network
             .get(key)
@@ -50,7 +55,11 @@ pub fn parse(json: &str) -> Result<Resolved, String> {
     let headers = network
         .get("rpc-headers")
         .and_then(Value::as_object)
-        .map(|m| m.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect())
+        .map(|m| {
+            m.iter()
+                .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string())))
+                .collect()
+        })
         .unwrap_or_default();
 
     let pinned = v
@@ -62,13 +71,22 @@ pub fn parse(json: &str) -> Result<Resolved, String> {
                 .filter(|(_, c)| c.get("type").and_then(Value::as_str) == Some("contract"))
                 .filter_map(|(name, c)| {
                     let id = c.get("source")?.as_str()?;
-                    Some(Pinned { name: name.clone(), contract_id: id.to_string() })
+                    Some(Pinned {
+                        name: name.clone(),
+                        contract_id: id.to_string(),
+                    })
                 })
                 .collect()
         })
         .unwrap_or_default();
 
-    Ok(Resolved { network: text("name")?, rpc_url: text("rpc-url")?, passphrase: text("network-passphrase")?, headers, pinned })
+    Ok(Resolved {
+        network: text("name")?,
+        rpc_url: text("rpc-url")?,
+        passphrase: text("network-passphrase")?,
+        headers,
+        pinned,
+    })
 }
 
 /// Runs `stellar-scaffold config show --json` in `project`. Without
@@ -82,14 +100,19 @@ pub fn load(project: &Path, network: Option<&str>) -> Result<Resolved, String> {
     }
     let out = cmd.output().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            "could not run `stellar-scaffold`: is the Scaffold CLI installed and on your PATH?".to_string()
+            "could not run `stellar-scaffold`: is the Scaffold CLI installed and on your PATH?"
+                .to_string()
         } else {
             format!("could not run `stellar-scaffold`: {e}")
         }
     })?;
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("`stellar-scaffold config show` failed in {}: {}", project.display(), why.trim()));
+        return Err(format!(
+            "`stellar-scaffold config show` failed in {}: {}",
+            project.display(),
+            why.trim()
+        ));
     }
     parse(&String::from_utf8_lossy(&out.stdout))
 }
@@ -130,7 +153,10 @@ mod tests {
         assert_eq!(r.network, "testnet-dev");
         assert_eq!(r.rpc_url, "https://soroban-testnet.stellar.org");
         assert_eq!(r.passphrase, "Test SDF Network ; September 2015");
-        assert_eq!(r.headers, vec![("Authorization".to_string(), "Bearer abc123".to_string())]);
+        assert_eq!(
+            r.headers,
+            vec![("Authorization".to_string(), "Bearer abc123".to_string())]
+        );
         // `evtest` is built and deployed by Scaffold (the hook covers it); only
         // the contract pinned by id is returned.
         assert_eq!(
@@ -160,7 +186,11 @@ mod tests {
     #[test]
     fn missing_pieces_are_named_in_the_error() {
         assert!(parse("not json at all").unwrap_err().contains("no JSON"));
-        assert!(parse(r#"{"contracts":{}}"#).unwrap_err().contains("no network section"));
+        assert!(
+            parse(r#"{"contracts":{}}"#)
+                .unwrap_err()
+                .contains("no network section")
+        );
         let err = parse(r#"{"network":{"name":"x","network-passphrase":"p"}}"#).unwrap_err();
         assert!(err.contains("rpc-url"), "{err}");
     }

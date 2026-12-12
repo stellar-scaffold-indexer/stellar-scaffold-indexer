@@ -61,9 +61,18 @@ pub fn handle(db: &Db, method: &Method, url: &str) -> (u16, Value) {
 
 type Res = Result<Value, (u16, String)>;
 
-fn select(db: &Db, contract: &str, all: bool, env: Option<&str>) -> Result<Vec<ContractRow>, (u16, String)> {
+fn select(
+    db: &Db,
+    contract: &str,
+    all: bool,
+    env: Option<&str>,
+) -> Result<Vec<ContractRow>, (u16, String)> {
     let rows = db.contracts(false).map_err(|e| (500, e))?;
-    let by_id: Vec<ContractRow> = rows.iter().filter(|c| c.contract_id == contract).cloned().collect();
+    let by_id: Vec<ContractRow> = rows
+        .iter()
+        .filter(|c| c.contract_id == contract)
+        .cloned()
+        .collect();
     if !by_id.is_empty() {
         return Ok(by_id);
     }
@@ -127,7 +136,10 @@ fn status(db: &Db, contract: Option<&str>, get_env: Option<&str>) -> Res {
 }
 
 fn events<'a>(db: &Db, get: &dyn Fn(&str) -> Option<&'a str>) -> Res {
-    let contract = get("contract").ok_or((400, "contract is required (a name or a contract id)".to_string()))?;
+    let contract = get("contract").ok_or((
+        400,
+        "contract is required (a name or a contract id)".to_string(),
+    ))?;
     let rows = select(db, contract, get("all") == Some("true"), get("env"))?;
     let envs = envs_of(&rows);
     if envs.len() > 1 {
@@ -140,7 +152,9 @@ fn events<'a>(db: &Db, get: &dyn Fn(&str) -> Option<&'a str>) -> Res {
         ));
     }
     let limit = match get("limit") {
-        Some(l) => l.parse::<u32>().map_err(|_| (400, format!("limit must be a number, got {l:?}")))?,
+        Some(l) => l
+            .parse::<u32>()
+            .map_err(|_| (400, format!("limit must be a number, got {l:?}")))?,
         None => DEFAULT_LIMIT,
     }
     .clamp(1, MAX_LIMIT);
@@ -149,8 +163,10 @@ fn events<'a>(db: &Db, get: &dyn Fn(&str) -> Option<&'a str>) -> Res {
         Some("desc") => true,
         Some(o) => return Err((400, format!("order must be asc or desc, got {o:?}"))),
     };
-    let names: std::collections::HashMap<String, String> =
-        rows.iter().map(|c| (c.contract_id.clone(), c.name.clone())).collect();
+    let names: std::collections::HashMap<String, String> = rows
+        .iter()
+        .map(|c| (c.contract_id.clone(), c.name.clone()))
+        .collect();
     let evs = db
         .events(&EventQuery {
             contract_ids: rows.iter().map(|c| c.contract_id.clone()).collect(),
@@ -160,7 +176,11 @@ fn events<'a>(db: &Db, get: &dyn Fn(&str) -> Option<&'a str>) -> Res {
             limit,
         })
         .map_err(|e| (500, e))?;
-    let next = if evs.len() as u32 == limit { evs.last().map(|e| e.id.clone()) } else { None };
+    let next = if evs.len() as u32 == limit {
+        evs.last().map(|e| e.id.clone())
+    } else {
+        None
+    };
     Ok(json!({
         "events": evs.iter().map(|e| event_json(e, names.get(&e.contract_id).map(String::as_str).unwrap_or(""))).collect::<Vec<_>>(),
         "next": next,
@@ -201,7 +221,10 @@ fn decode(s: &str) -> String {
         match bytes[i] {
             b'+' => out.push(b' '),
             b'%' if i + 2 < bytes.len() => {
-                match u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("zz"), 16) {
+                match u8::from_str_radix(
+                    std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("zz"),
+                    16,
+                ) {
                     Ok(b) => {
                         out.push(b);
                         i += 2;
@@ -219,31 +242,57 @@ fn decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::indexer::tests::{CID, FakeNode, track, transfer_event};
     use crate::indexer::poll_contract;
+    use crate::indexer::tests::{CID, FakeNode, track, transfer_event};
     use crate::rpc::Rpc;
 
     fn db_with_events() -> Db {
         let mut db = Db::memory();
         track(&db, Some(100));
-        let node = FakeNode::new((0..5).map(|i| transfer_event(100 + i, 1, i as i64)).collect(), 50, 200);
-        poll_contract(&mut db, &node, node.health().unwrap(), CID, 1000, &mut |_| {}).unwrap();
+        let node = FakeNode::new(
+            (0..5)
+                .map(|i| transfer_event(100 + i, 1, i as i64))
+                .collect(),
+            50,
+            200,
+        );
+        poll_contract(
+            &mut db,
+            &node,
+            node.health().unwrap(),
+            CID,
+            1000,
+            &mut |_| {},
+        )
+        .unwrap();
         db
     }
 
     #[test]
     fn pages_through_events_by_name() {
         let db = db_with_events();
-        let (code, v) = handle(&db, &Method::Get, "/events?contract=token&name=Transfer&limit=2");
+        let (code, v) = handle(
+            &db,
+            &Method::Get,
+            "/events?contract=token&name=Transfer&limit=2",
+        );
         assert_eq!(code, 200, "{v}");
         assert_eq!(v["events"].as_array().unwrap().len(), 2);
         assert_eq!(v["events"][0]["fields"]["amount"], "0");
         assert_eq!(v["events"][0]["contractName"], "token");
         let next = v["next"].as_str().unwrap().to_string();
-        let (_, v2) = handle(&db, &Method::Get, &format!("/events?contract={CID}&after={next}&limit=10"));
+        let (_, v2) = handle(
+            &db,
+            &Method::Get,
+            &format!("/events?contract={CID}&after={next}&limit=10"),
+        );
         assert_eq!(v2["events"].as_array().unwrap().len(), 3);
         assert_eq!(v2["next"], Value::Null);
-        let (_, d) = handle(&db, &Method::Get, "/events?contract=token&order=desc&limit=1");
+        let (_, d) = handle(
+            &db,
+            &Method::Get,
+            "/events?contract=token&order=desc&limit=1",
+        );
         assert_eq!(d["events"][0]["fields"]["amount"], "4");
     }
 
@@ -251,7 +300,11 @@ mod tests {
     fn event_names_match_regardless_of_case() {
         let db = db_with_events();
         for name in ["Transfer", "transfer", "TRANSFER"] {
-            let (code, v) = handle(&db, &Method::Get, &format!("/events?contract=token&name={name}"));
+            let (code, v) = handle(
+                &db,
+                &Method::Get,
+                &format!("/events?contract=token&name={name}"),
+            );
             assert_eq!(code, 200, "{v}");
             assert_eq!(v["events"].as_array().unwrap().len(), 5, "name={name}");
         }
@@ -267,7 +320,10 @@ mod tests {
         assert_eq!(s["contracts"][0]["scannedThrough"], 200);
         assert_eq!(handle(&db, &Method::Get, "/events").0, 400);
         assert_eq!(handle(&db, &Method::Get, "/events?contract=nope").0, 404);
-        assert_eq!(handle(&db, &Method::Get, "/events?contract=token&order=up").0, 400);
+        assert_eq!(
+            handle(&db, &Method::Get, "/events?contract=token&order=up").0,
+            400
+        );
         assert_eq!(handle(&db, &Method::Post, "/events").0, 405);
     }
 
@@ -290,7 +346,10 @@ mod tests {
         let (code, v) = handle(&db, &Method::Get, "/events?contract=token");
         assert_eq!(code, 409, "{v}");
         let msg = v["error"].as_str().unwrap();
-        assert!(msg.contains("local") && msg.contains("testnet") && msg.contains("env="), "{msg}");
+        assert!(
+            msg.contains("local") && msg.contains("testnet") && msg.contains("env="),
+            "{msg}"
+        );
 
         // Choosing the network works, and each side shows only its own events.
         let (code, v) = handle(&db, &Method::Get, "/events?contract=token&env=testnet");
@@ -304,7 +363,10 @@ mod tests {
         assert_eq!(code, 200);
 
         // An unknown network is a 404, not an empty success.
-        assert_eq!(handle(&db, &Method::Get, "/events?contract=token&env=mainnet").0, 404);
+        assert_eq!(
+            handle(&db, &Method::Get, "/events?contract=token&env=mainnet").0,
+            404
+        );
     }
 
     #[test]
@@ -328,9 +390,13 @@ mod tests {
         assert_eq!(s["lastError"], Value::Null);
         assert_eq!(s["lagLedgers"], Value::Null);
 
-        db.record_poll_error(CID, "getEvents to https://rpc: connection refused").unwrap();
+        db.record_poll_error(CID, "getEvents to https://rpc: connection refused")
+            .unwrap();
         let s = status(&db);
-        assert_eq!(s["lastError"], "getEvents to https://rpc: connection refused");
+        assert_eq!(
+            s["lastError"],
+            "getEvents to https://rpc: connection refused"
+        );
         assert!(s["lastPollAt"].is_u64());
         assert_eq!(s["lastOkAt"], Value::Null);
 
@@ -347,6 +413,9 @@ mod tests {
     fn decodes_query_strings() {
         assert_eq!(decode("a%20b+c"), "a b c");
         assert_eq!(decode("100%"), "100%");
-        assert_eq!(parse_query("x=1&y=%41"), vec![("x".into(), "1".into()), ("y".into(), "A".into())]);
+        assert_eq!(
+            parse_query("x=1&y=%41"),
+            vec![("x".into(), "1".into()), ("y".into(), "A".into())]
+        );
     }
 }

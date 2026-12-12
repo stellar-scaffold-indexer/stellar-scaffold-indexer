@@ -31,7 +31,8 @@ use crate::spec;
 const RESET_MARGIN: u32 = 10;
 
 /// Why a range was never indexed; shown next to the range in `status`.
-pub const GAP_REASON: &str = "the RPC node no longer held these ledgers, so events in them were not indexed";
+pub const GAP_REASON: &str =
+    "the RPC node no longer held these ledgers, so events in them were not indexed";
 
 /// Upper bound on requests per contract per poll, so one contract with a
 /// long backlog cannot starve the others. The next poll continues.
@@ -69,7 +70,11 @@ pub fn poll_contract(
             "network reset: the node's latest ledger is {}, but this contract was indexed up to {s}",
             health.latest_ledger
         );
-        log(format!("{} ({}): {note}; no longer tracking it", c.name, short(&c.contract_id)));
+        log(format!(
+            "{} ({}): {note}; no longer tracking it",
+            c.name,
+            short(&c.contract_id)
+        ));
         db.set_inactive(&c.contract_id, &note)?;
         report.reset = true;
         return Ok(report);
@@ -131,7 +136,11 @@ pub fn poll_contract(
         }
         health.latest_ledger = page.latest_ledger;
 
-        let stored: Vec<StoredEvent> = page.events.iter().map(|ev| to_stored(&c.contract_id, ev, &decls)).collect();
+        let stored: Vec<StoredEvent> = page
+            .events
+            .iter()
+            .map(|ev| to_stored(&c.contract_id, ev, &decls))
+            .collect();
         let full = page.events.len() as u32 >= limit;
         let window_end = if full {
             None
@@ -146,7 +155,11 @@ pub fn poll_contract(
         match window_end {
             None => {
                 let last = page.events.last().expect("a full page has events");
-                c.cursor = Some(if page.cursor.is_empty() { last.id.clone() } else { page.cursor.clone() });
+                c.cursor = Some(if page.cursor.is_empty() {
+                    last.id.clone()
+                } else {
+                    page.cursor.clone()
+                });
                 c.scanned_through = Some(last.ledger.saturating_sub(1)).max(c.scanned_through);
             }
             Some(end) => {
@@ -155,7 +168,13 @@ pub fn poll_contract(
                 c.scanned_through = Some(end).max(c.scanned_through);
             }
         }
-        report.inserted += db.save_page(&c.contract_id, &stored, c.start_ledger, c.cursor.as_deref(), c.scanned_through)?;
+        report.inserted += db.save_page(
+            &c.contract_id,
+            &stored,
+            c.start_ledger,
+            c.cursor.as_deref(),
+            c.scanned_through,
+        )?;
         if let Some(end) = window_end
             && end >= page.latest_ledger
         {
@@ -167,17 +186,32 @@ pub fn poll_contract(
     Ok(report)
 }
 
-pub fn to_stored(contract_id: &str, ev: &RawEvent, decls: &[stellar_xdr::ScSpecEventV0]) -> StoredEvent {
-    let topics: Vec<Option<ScVal>> = ev.topic.iter().map(|t| ScVal::from_xdr_base64(t, Limits::none()).ok()).collect();
+pub fn to_stored(
+    contract_id: &str,
+    ev: &RawEvent,
+    decls: &[stellar_xdr::ScSpecEventV0],
+) -> StoredEvent {
+    let topics: Vec<Option<ScVal>> = ev
+        .topic
+        .iter()
+        .map(|t| ScVal::from_xdr_base64(t, Limits::none()).ok())
+        .collect();
     let data = ScVal::from_xdr_base64(&ev.value, Limits::none()).ok();
     let topics_json = Value::Array(
         topics
             .iter()
             .zip(&ev.topic)
-            .map(|(t, raw)| t.as_ref().map(to_json).unwrap_or_else(|| json!({ "undecodable": raw })))
+            .map(|(t, raw)| {
+                t.as_ref()
+                    .map(to_json)
+                    .unwrap_or_else(|| json!({ "undecodable": raw }))
+            })
             .collect(),
     );
-    let data_json = data.as_ref().map(to_json).unwrap_or_else(|| json!({ "undecodable": ev.value }));
+    let data_json = data
+        .as_ref()
+        .map(to_json)
+        .unwrap_or_else(|| json!({ "undecodable": ev.value }));
     let decoded = match (topics.iter().cloned().collect::<Option<Vec<_>>>(), &data) {
         (Some(t), Some(d)) => decode(decls, &t, d),
         _ => None,
@@ -199,7 +233,11 @@ pub fn to_stored(contract_id: &str, ev: &RawEvent, decls: &[stellar_xdr::ScSpecE
 }
 
 pub fn short(id: &str) -> String {
-    if id.len() > 10 { format!("{}…{}", &id[..5], &id[id.len() - 4..]) } else { id.to_string() }
+    if id.len() > 10 {
+        format!("{}…{}", &id[..5], &id[id.len() - 4..])
+    } else {
+        id.to_string()
+    }
 }
 
 /// Polls every active contract, asking each RPC node for its ledger range
@@ -290,28 +328,43 @@ pub(crate) mod tests {
         pub fn new(events: Vec<RawEvent>, oldest: u32, latest: u32) -> Self {
             let mut events = events;
             events.sort_by(|a, b| a.id.cmp(&b.id));
-            FakeNode { events, oldest, latest, silent: false, requests: RefCell::new(0), down: std::cell::Cell::new(false), code: None }
+            FakeNode {
+                events,
+                oldest,
+                latest,
+                silent: false,
+                requests: RefCell::new(0),
+                down: std::cell::Cell::new(false),
+                code: None,
+            }
         }
     }
 
     impl Rpc for FakeNode {
         fn contract_code(&self, contract_id: &str) -> Result<crate::rpc::ContractCode, RpcError> {
-            self.code
-                .clone()
-                .ok_or_else(|| RpcError::Other(format!("contract {contract_id} not found on this network")))
+            self.code.clone().ok_or_else(|| {
+                RpcError::Other(format!("contract {contract_id} not found on this network"))
+            })
         }
 
         fn health(&self) -> Result<Health, RpcError> {
             if self.down.get() {
-                return Err(RpcError::Other("getHealth to fake: connection refused".into()));
+                return Err(RpcError::Other(
+                    "getHealth to fake: connection refused".into(),
+                ));
             }
-            Ok(Health { oldest_ledger: self.oldest, latest_ledger: self.latest })
+            Ok(Health {
+                oldest_ledger: self.oldest,
+                latest_ledger: self.latest,
+            })
         }
 
         fn get_events(&self, _c: &str, pos: &Position, limit: u32) -> Result<EventsPage, RpcError> {
             *self.requests.borrow_mut() += 1;
             if self.down.get() {
-                return Err(RpcError::Other("getEvents to fake: connection refused".into()));
+                return Err(RpcError::Other(
+                    "getEvents to fake: connection refused".into(),
+                ));
             }
             let (start_ledger, after): (u32, Option<&str>) = match pos {
                 Position::StartLedger(l) => (*l, None),
@@ -319,7 +372,12 @@ pub(crate) mod tests {
             };
             if start_ledger < self.oldest || start_ledger > self.latest {
                 if self.silent {
-                    return Ok(EventsPage { events: vec![], cursor: String::new(), latest_ledger: self.latest, oldest_ledger: None });
+                    return Ok(EventsPage {
+                        events: vec![],
+                        cursor: String::new(),
+                        latest_ledger: self.latest,
+                        oldest_ledger: None,
+                    });
                 }
                 return Err(RpcError::OutOfRange(format!(
                     "startLedger must be within the ledger range: {} - {}",
@@ -330,7 +388,11 @@ pub(crate) mod tests {
             let results: Vec<RawEvent> = self
                 .events
                 .iter()
-                .filter(|e| e.ledger >= start_ledger && e.ledger < end && after.is_none_or(|a| e.id.as_str() > a))
+                .filter(|e| {
+                    e.ledger >= start_ledger
+                        && e.ledger < end
+                        && after.is_none_or(|a| e.id.as_str() > a)
+                })
                 .take(limit as usize)
                 .cloned()
                 .collect();
@@ -339,12 +401,19 @@ pub(crate) mod tests {
             } else {
                 format!("{:019}-{:010}", toid(end - 1, 0xFFFFF, 0xFFF), u32::MAX)
             };
-            Ok(EventsPage { events: results, cursor, latest_ledger: self.latest, oldest_ledger: Some(self.oldest) })
+            Ok(EventsPage {
+                events: results,
+                cursor,
+                latest_ledger: self.latest,
+                oldest_ledger: Some(self.oldest),
+            })
         }
     }
 
     pub fn track(db: &Db, start: Option<u32>) {
-        let spec = ScSpecEntry::EventV0(transfer_decl()).to_xdr(Limits::none()).unwrap();
+        let spec = ScSpecEntry::EventV0(transfer_decl())
+            .to_xdr(Limits::none())
+            .unwrap();
         db.upsert_contract(&ContractRow {
             contract_id: CID.into(),
             name: "token".into(),
@@ -364,12 +433,19 @@ pub(crate) mod tests {
 
     fn poll(db: &mut Db, node: &FakeNode, limit: u32) -> PollReport {
         let mut logs = Vec::new();
-        poll_contract(db, node, node.health().unwrap(), CID, limit, &mut |l| logs.push(l)).unwrap()
+        poll_contract(db, node, node.health().unwrap(), CID, limit, &mut |l| {
+            logs.push(l)
+        })
+        .unwrap()
     }
 
     fn all(db: &Db) -> Vec<StoredEvent> {
-        db.events(&crate::db::EventQuery { contract_ids: vec![CID.into()], limit: 100_000, ..Default::default() })
-            .unwrap()
+        db.events(&crate::db::EventQuery {
+            contract_ids: vec![CID.into()],
+            limit: 100_000,
+            ..Default::default()
+        })
+        .unwrap()
     }
 
     /// Lets a test keep control of a fake node that `poll_all` also uses.
@@ -388,7 +464,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_down_node_is_recorded_and_recovery_clears_it() {
-        let node = std::rc::Rc::new(FakeNode::new((0..3).map(|i| transfer_event(1_000 + i, 1, i as i64)).collect(), 500, 2_000));
+        let node = std::rc::Rc::new(FakeNode::new(
+            (0..3)
+                .map(|i| transfer_event(1_000 + i, 1, i as i64))
+                .collect(),
+            500,
+            2_000,
+        ));
         let mut db = Db::memory();
         track(&db, Some(900));
         let shared = node.clone();
@@ -398,7 +480,13 @@ pub(crate) mod tests {
         let results = poll_all(&mut db, &rpc_for, 100, &mut |_| {}).unwrap();
         assert!(results[0].1.is_err());
         let s = db.poll_status(CID).unwrap();
-        assert!(s.last_error.as_deref().unwrap().contains("connection refused"), "{s:?}");
+        assert!(
+            s.last_error
+                .as_deref()
+                .unwrap()
+                .contains("connection refused"),
+            "{s:?}"
+        );
         assert_eq!(s.last_ok_at, None);
         assert_eq!(all(&db).len(), 0);
 
@@ -414,7 +502,9 @@ pub(crate) mod tests {
     #[test]
     fn indexes_every_event_across_windows_and_pages() {
         // 3 windows of ledgers, and a ledger with more events than a page.
-        let mut evs: Vec<RawEvent> = (0..30).map(|i| transfer_event(1_000 + i * 1_000, 1, i as i64)).collect();
+        let mut evs: Vec<RawEvent> = (0..30)
+            .map(|i| transfer_event(1_000 + i * 1_000, 1, i as i64))
+            .collect();
         evs.extend((0..7).map(|tx| transfer_event(12_345, tx + 2, 100)));
         let node = FakeNode::new(evs, 500, 32_000);
         let mut db = Db::memory();
@@ -434,12 +524,17 @@ pub(crate) mod tests {
 
     #[test]
     fn resumes_after_restart_without_duplicates_or_misses() {
-        let mut node = FakeNode::new((0..5).map(|i| transfer_event(100 + i, 1, 1)).collect(), 50, 104);
+        let mut node = FakeNode::new(
+            (0..5).map(|i| transfer_event(100 + i, 1, 1)).collect(),
+            50,
+            104,
+        );
         let mut db = Db::memory();
         track(&db, Some(100));
         assert_eq!(poll(&mut db, &node, 1000).inserted, 5);
         // New ledgers close while we are "down"; polling again picks up only those.
-        node.events.extend((0..3).map(|i| transfer_event(105 + i, 1, 2)));
+        node.events
+            .extend((0..3).map(|i| transfer_event(105 + i, 1, 2)));
         node.latest = 120;
         let r = poll(&mut db, &node, 1000);
         assert_eq!(r.inserted, 3);
@@ -452,7 +547,11 @@ pub(crate) mod tests {
     #[test]
     fn records_a_gap_when_history_fell_out_of_retention() {
         let node = FakeNode::new(
-            vec![transfer_event(150, 1, 1), transfer_event(300, 1, 2), transfer_event(400, 1, 3)],
+            vec![
+                transfer_event(150, 1, 1),
+                transfer_event(300, 1, 2),
+                transfer_event(400, 1, 3),
+            ],
             250,
             500,
         );
@@ -478,18 +577,27 @@ pub(crate) mod tests {
 
     #[test]
     fn a_mid_window_cursor_that_expires_is_a_gap_from_its_ledger() {
-        let evs: Vec<RawEvent> = (0..4).map(|tx| transfer_event(200, tx + 1, 1)).chain([transfer_event(600, 1, 9)]).collect();
+        let evs: Vec<RawEvent> = (0..4)
+            .map(|tx| transfer_event(200, tx + 1, 1))
+            .chain([transfer_event(600, 1, 9)])
+            .collect();
         let mut node = FakeNode::new(evs, 100, 700);
         let mut db = Db::memory();
         track(&db, Some(100));
         // Stop after one full page: leave a cursor inside ledger 200.
         let mut logs = vec![];
-        let page = node.get_events(CID, &Position::StartLedger(100), 2).unwrap();
+        let page = node
+            .get_events(CID, &Position::StartLedger(100), 2)
+            .unwrap();
         let stored: Vec<_> = page.events.iter().map(|e| to_stored(CID, e, &[])).collect();
-        db.save_page(CID, &stored, Some(100), Some(&page.cursor), Some(199)).unwrap();
+        db.save_page(CID, &stored, Some(100), Some(&page.cursor), Some(199))
+            .unwrap();
         // Retention moves past ledger 200 before we poll again.
         node.oldest = 300;
-        let r = poll_contract(&mut db, &node, node.health().unwrap(), CID, 2, &mut |l| logs.push(l)).unwrap();
+        let r = poll_contract(&mut db, &node, node.health().unwrap(), CID, 2, &mut |l| {
+            logs.push(l)
+        })
+        .unwrap();
         assert_eq!(r.gaps, vec![(200, 299)]);
         assert_eq!(r.inserted, 1);
         assert!(logs.iter().any(|l| l.starts_with("WARNING")));
@@ -500,7 +608,8 @@ pub(crate) mod tests {
         let node = FakeNode::new(vec![], 1, 40);
         let mut db = Db::memory();
         track(&db, Some(1));
-        db.save_page(CID, &[], Some(5_001), None, Some(5_000)).unwrap();
+        db.save_page(CID, &[], Some(5_001), None, Some(5_000))
+            .unwrap();
         let r = poll(&mut db, &node, 1000);
         assert!(r.reset);
         let c = db.contract(CID).unwrap().unwrap();

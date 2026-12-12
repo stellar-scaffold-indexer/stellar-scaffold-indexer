@@ -75,7 +75,9 @@ const MIGRATIONS: &[Migration] = &[
 /// hook and `serve` opening the same old file at once cannot both apply it.
 fn migrate(conn: &mut Connection) -> R<()> {
     let version = |c: &Connection| -> R<usize> {
-        c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).map(|v| v as usize).map_err(e)
+        c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .map(|v| v as usize)
+            .map_err(e)
     };
     let found = version(conn)?;
     if found > MIGRATIONS.len() {
@@ -85,12 +87,15 @@ fn migrate(conn: &mut Connection) -> R<()> {
         ));
     }
     for (i, step) in MIGRATIONS.iter().enumerate() {
-        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(e)?;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(e)?;
         if version(&tx)? > i {
             continue;
         }
         step(&tx).map_err(e)?;
-        tx.pragma_update(None, "user_version", (i + 1) as i64).map_err(e)?;
+        tx.pragma_update(None, "user_version", (i + 1) as i64)
+            .map_err(e)?;
         tx.commit().map_err(e)?;
     }
     Ok(())
@@ -168,7 +173,10 @@ pub struct Db {
 }
 
 pub fn now() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 type R<T> = Result<T, String>;
@@ -182,7 +190,8 @@ impl Db {
         if let Some(dir) = path.parent()
             && !dir.as_os_str().is_empty()
         {
-            std::fs::create_dir_all(dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+            std::fs::create_dir_all(dir)
+                .map_err(|err| format!("create {}: {err}", dir.display()))?;
         }
         let mut conn = Connection::open(path).map_err(e)?;
         conn.busy_timeout(Duration::from_secs(10)).map_err(e)?;
@@ -220,7 +229,14 @@ impl Db {
 
     pub fn contract(&self, id: &str) -> R<Option<ContractRow>> {
         self.conn
-            .query_row(&format!("SELECT {} FROM contracts WHERE contract_id = ?1", Self::COLS), [id], Self::row)
+            .query_row(
+                &format!(
+                    "SELECT {} FROM contracts WHERE contract_id = ?1",
+                    Self::COLS
+                ),
+                [id],
+                Self::row,
+            )
             .optional()
             .map_err(e)
     }
@@ -232,7 +248,10 @@ impl Db {
             if only_active { "WHERE active = 1" } else { "" }
         );
         let mut st = self.conn.prepare(&sql).map_err(e)?;
-        st.query_map([], Self::row).map_err(e)?.collect::<Result<_, _>>().map_err(e)
+        st.query_map([], Self::row)
+            .map_err(e)?
+            .collect::<Result<_, _>>()
+            .map_err(e)
     }
 
     pub fn upsert_contract(&self, c: &ContractRow) -> R<()> {
@@ -276,7 +295,15 @@ impl Db {
             )
             .map_err(e)?;
         let ids: Vec<String> = st
-            .query_map(params![keep.name, keep.env, keep.network_passphrase, keep.contract_id], |r| r.get(0))
+            .query_map(
+                params![
+                    keep.name,
+                    keep.env,
+                    keep.network_passphrase,
+                    keep.contract_id
+                ],
+                |r| r.get(0),
+            )
             .map_err(e)?
             .collect::<Result<_, _>>()
             .map_err(e)?;
@@ -341,8 +368,13 @@ impl Db {
     /// contract id is deployed fresh again, which means the network was reset
     /// and the old events belong to a chain that no longer exists.
     pub fn clear_history(&self, id: &str) -> R<usize> {
-        let n = self.conn.execute("DELETE FROM events WHERE contract_id = ?1", [id]).map_err(e)?;
-        self.conn.execute("DELETE FROM gaps WHERE contract_id = ?1", [id]).map_err(e)?;
+        let n = self
+            .conn
+            .execute("DELETE FROM events WHERE contract_id = ?1", [id])
+            .map_err(e)?;
+        self.conn
+            .execute("DELETE FROM gaps WHERE contract_id = ?1", [id])
+            .map_err(e)?;
         Ok(n)
     }
 
@@ -369,10 +401,12 @@ impl Db {
                      WHERE contract_id = ?1 AND from_ledger <= ?3 + 1 AND to_ledger >= ?2 - 1",
                 )
                 .map_err(e)?;
-            st.query_map(params![id, lo, hi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-                .map_err(e)?
-                .collect::<Result<_, _>>()
-                .map_err(e)?
+            st.query_map(params![id, lo, hi], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .map_err(e)?
+            .collect::<Result<_, _>>()
+            .map_err(e)?
         };
         for (f, t, d) in touching {
             lo = lo.min(f);
@@ -398,7 +432,12 @@ impl Db {
             .prepare("SELECT from_ledger, to_ledger, detected_at, reason FROM gaps WHERE contract_id = ?1 ORDER BY from_ledger")
             .map_err(e)?;
         st.query_map([id], |r| {
-            Ok(Gap { from_ledger: r.get(0)?, to_ledger: r.get(1)?, detected_at: r.get::<_, i64>(2)? as u64, reason: r.get(3)? })
+            Ok(Gap {
+                from_ledger: r.get(0)?,
+                to_ledger: r.get(1)?,
+                detected_at: r.get::<_, i64>(2)? as u64,
+                reason: r.get(3)?,
+            })
         })
         .map_err(e)?
         .collect::<Result<_, _>>()
@@ -456,7 +495,11 @@ impl Db {
 
     pub fn event_count(&self, id: &str) -> R<u64> {
         self.conn
-            .query_row("SELECT COUNT(*) FROM events WHERE contract_id = ?1", [id], |r| r.get::<_, i64>(0))
+            .query_row(
+                "SELECT COUNT(*) FROM events WHERE contract_id = ?1",
+                [id],
+                |r| r.get::<_, i64>(0),
+            )
             .map(|n| n as u64)
             .map_err(e)
     }
@@ -483,10 +526,18 @@ impl Db {
             args.push(name.clone().into());
         }
         if let Some(after) = &q.after {
-            sql.push_str(if q.descending { " AND id < ?" } else { " AND id > ?" });
+            sql.push_str(if q.descending {
+                " AND id < ?"
+            } else {
+                " AND id > ?"
+            });
             args.push(after.clone().into());
         }
-        sql.push_str(if q.descending { " ORDER BY id DESC" } else { " ORDER BY id ASC" });
+        sql.push_str(if q.descending {
+            " ORDER BY id DESC"
+        } else {
+            " ORDER BY id ASC"
+        });
         sql.push_str(" LIMIT ?");
         args.push(i64::from(q.limit).into());
         let mut st = self.conn.prepare(&sql).map_err(e)?;
@@ -530,7 +581,10 @@ mod tests {
     }
 
     fn user_version(path: &Path) -> i64 {
-        Connection::open(path).unwrap().pragma_query_value(None, "user_version", |r| r.get(0)).unwrap()
+        Connection::open(path)
+            .unwrap()
+            .pragma_query_value(None, "user_version", |r| r.get(0))
+            .unwrap()
     }
 
     #[test]
@@ -554,7 +608,11 @@ mod tests {
     }
 
     fn ranges(db: &Db) -> Vec<(u32, u32)> {
-        db.gaps("C1").unwrap().iter().map(|g| (g.from_ledger, g.to_ledger)).collect()
+        db.gaps("C1")
+            .unwrap()
+            .iter()
+            .map(|g| (g.from_ledger, g.to_ledger))
+            .collect()
     }
 
     #[test]
@@ -646,7 +704,10 @@ mod tests {
         let db = Db::open(&path).unwrap();
         assert_eq!(db.contract("C1").unwrap().unwrap().name, "token");
         db.record_poll_error("C1", "boom").unwrap();
-        assert_eq!(db.poll_status("C1").unwrap().last_error.as_deref(), Some("boom"));
+        assert_eq!(
+            db.poll_status("C1").unwrap().last_error.as_deref(),
+            Some("boom")
+        );
     }
 
     #[test]
@@ -663,7 +724,10 @@ mod tests {
     fn a_database_from_a_newer_version_is_refused_not_damaged() {
         let path = temp_db("newer");
         drop(Db::open(&path).unwrap());
-        Connection::open(&path).unwrap().pragma_update(None, "user_version", 99i64).unwrap();
+        Connection::open(&path)
+            .unwrap()
+            .pragma_update(None, "user_version", 99i64)
+            .unwrap();
         let err = Db::open(&path).err().expect("must refuse");
         assert!(err.contains("newer stellar-scaffold-indexer"), "{err}");
         assert_eq!(user_version(&path), 99);

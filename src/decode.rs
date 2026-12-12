@@ -17,7 +17,10 @@
 //!   match, and the next one is tried.
 
 use serde_json::{Map, Value};
-use stellar_xdr::{ScSpecEventDataFormat, ScSpecEventParamLocationV0, ScSpecEventParamV0, ScSpecEventV0, ScSpecTypeDef, ScVal};
+use stellar_xdr::{
+    ScSpecEventDataFormat, ScSpecEventParamLocationV0, ScSpecEventParamV0, ScSpecEventV0,
+    ScSpecTypeDef, ScVal,
+};
 
 use crate::scval::typed_json;
 
@@ -31,7 +34,11 @@ pub struct Decoded {
 
 /// A declaration whose topics matched, with its topic params and its data
 /// params (each paired with the value found for it, if any).
-type Candidate<'a> = (&'a ScSpecEventV0, Vec<&'a ScSpecEventParamV0>, Vec<(&'a ScSpecEventParamV0, Option<&'a ScVal>)>);
+type Candidate<'a> = (
+    &'a ScSpecEventV0,
+    Vec<&'a ScSpecEventParamV0>,
+    Vec<(&'a ScSpecEventParamV0, Option<&'a ScVal>)>,
+);
 
 pub fn decode(decls: &[ScSpecEventV0], topics: &[ScVal], data: &ScVal) -> Option<Decoded> {
     let mut loose: Vec<Candidate> = Vec::new();
@@ -113,11 +120,17 @@ pub fn decode(decls: &[ScSpecEventV0], topics: &[ScVal], data: &ScVal) -> Option
 }
 
 fn may_be_absent(t: &ScSpecTypeDef) -> bool {
-    matches!(t, ScSpecTypeDef::Option(_) | ScSpecTypeDef::Void | ScSpecTypeDef::Val)
+    matches!(
+        t,
+        ScSpecTypeDef::Option(_) | ScSpecTypeDef::Void | ScSpecTypeDef::Val
+    )
 }
 
 /// Returns the declaration's topic params when the event's topics fit it.
-fn matches_topics<'a>(decl: &'a ScSpecEventV0, topics: &[ScVal]) -> Option<Vec<&'a ScSpecEventParamV0>> {
+fn matches_topics<'a>(
+    decl: &'a ScSpecEventV0,
+    topics: &[ScVal],
+) -> Option<Vec<&'a ScSpecEventParamV0>> {
     let topic_params: Vec<&ScSpecEventParamV0> = decl
         .params
         .iter()
@@ -155,7 +168,10 @@ fn build(
         };
         fields.insert(p.name.to_utf8_string_lossy(), v);
     }
-    Some(Decoded { name: decl.name.to_utf8_string_lossy(), fields })
+    Some(Decoded {
+        name: decl.name.to_utf8_string_lossy(),
+        fields,
+    })
 }
 
 #[cfg(test)]
@@ -163,7 +179,8 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::json;
     use stellar_xdr::{
-        AccountId, Int128Parts, PublicKey, ScAddress, ScMap, ScMapEntry, ScSpecTypeOption, ScSymbol, ScVec, Uint256,
+        AccountId, Int128Parts, PublicKey, ScAddress, ScMap, ScMapEntry, ScSpecTypeOption,
+        ScSymbol, ScVec, Uint256,
     };
 
     pub fn sym(s: &str) -> ScVal {
@@ -171,11 +188,16 @@ pub(crate) mod tests {
     }
 
     pub fn addr(byte: u8) -> ScVal {
-        ScVal::Address(ScAddress::Account(AccountId(PublicKey::PublicKeyTypeEd25519(Uint256([byte; 32])))))
+        ScVal::Address(ScAddress::Account(AccountId(
+            PublicKey::PublicKeyTypeEd25519(Uint256([byte; 32])),
+        )))
     }
 
     pub fn i128v(n: i64) -> ScVal {
-        ScVal::I128(Int128Parts { hi: if n < 0 { -1 } else { 0 }, lo: n as u64 })
+        ScVal::I128(Int128Parts {
+            hi: if n < 0 { -1 } else { 0 },
+            lo: n as u64,
+        })
     }
 
     pub fn param(name: &str, ty: ScSpecTypeDef, topic: bool) -> ScSpecEventParamV0 {
@@ -183,11 +205,20 @@ pub(crate) mod tests {
             doc: "".try_into().unwrap(),
             name: name.try_into().unwrap(),
             type_: ty,
-            location: if topic { ScSpecEventParamLocationV0::TopicList } else { ScSpecEventParamLocationV0::Data },
+            location: if topic {
+                ScSpecEventParamLocationV0::TopicList
+            } else {
+                ScSpecEventParamLocationV0::Data
+            },
         }
     }
 
-    pub fn decl(name: &str, prefix: &[&str], params: Vec<ScSpecEventParamV0>, format: ScSpecEventDataFormat) -> ScSpecEventV0 {
+    pub fn decl(
+        name: &str,
+        prefix: &[&str],
+        params: Vec<ScSpecEventParamV0>,
+        format: ScSpecEventDataFormat,
+    ) -> ScSpecEventV0 {
         ScSpecEventV0 {
             doc: "".try_into().unwrap(),
             lib: "".try_into().unwrap(),
@@ -221,7 +252,10 @@ pub(crate) mod tests {
         ScVal::Map(Some(ScMap(
             entries
                 .into_iter()
-                .map(|(k, v)| ScMapEntry { key: sym(k), val: v })
+                .map(|(k, v)| ScMapEntry {
+                    key: sym(k),
+                    val: v,
+                })
                 .collect::<Vec<_>>()
                 .try_into()
                 .unwrap(),
@@ -230,7 +264,12 @@ pub(crate) mod tests {
 
     #[test]
     fn decodes_single_value_event() {
-        let d = decode(&[transfer_decl()], &[sym("transfer"), addr(1), addr(2)], &i128v(250)).unwrap();
+        let d = decode(
+            &[transfer_decl()],
+            &[sym("transfer"), addr(1), addr(2)],
+            &i128v(250),
+        )
+        .unwrap();
         assert_eq!(d.name, "Transfer");
         assert_eq!(d.fields["amount"], json!("250"));
         assert!(d.fields["from"].as_str().unwrap().starts_with('G'));
@@ -238,8 +277,22 @@ pub(crate) mod tests {
 
     #[test]
     fn wrong_prefix_or_type_does_not_match() {
-        assert!(decode(&[transfer_decl()], &[sym("mint"), addr(1), addr(2)], &i128v(1)).is_none());
-        assert!(decode(&[transfer_decl()], &[sym("transfer"), addr(1), addr(2)], &ScVal::U32(1)).is_none());
+        assert!(
+            decode(
+                &[transfer_decl()],
+                &[sym("mint"), addr(1), addr(2)],
+                &i128v(1)
+            )
+            .is_none()
+        );
+        assert!(
+            decode(
+                &[transfer_decl()],
+                &[sym("transfer"), addr(1), addr(2)],
+                &ScVal::U32(1)
+            )
+            .is_none()
+        );
         assert!(decode(&[transfer_decl()], &[sym("transfer"), addr(1)], &i128v(1)).is_none());
     }
 
@@ -253,17 +306,31 @@ pub(crate) mod tests {
                 param("amount", ScSpecTypeDef::I128, false),
                 param(
                     "memo",
-                    ScSpecTypeDef::Option(Box::new(ScSpecTypeOption { value_type: Box::new(ScSpecTypeDef::U64) })),
+                    ScSpecTypeDef::Option(Box::new(ScSpecTypeOption {
+                        value_type: Box::new(ScSpecTypeDef::U64),
+                    })),
                     false,
                 ),
             ],
             ScSpecEventDataFormat::Map,
         );
-        let got = decode(std::slice::from_ref(&d), &[sym("deposit"), addr(3)], &map(vec![("amount", i128v(9))])).unwrap();
+        let got = decode(
+            std::slice::from_ref(&d),
+            &[sym("deposit"), addr(3)],
+            &map(vec![("amount", i128v(9))]),
+        )
+        .unwrap();
         assert_eq!(got.fields["amount"], json!("9"));
         assert_eq!(got.fields["memo"], Value::Null);
         // A required param missing is not a match.
-        assert!(decode(&[d], &[sym("deposit"), addr(3)], &map(vec![("memo", ScVal::U64(1))])).is_none());
+        assert!(
+            decode(
+                &[d],
+                &[sym("deposit"), addr(3)],
+                &map(vec![("memo", ScVal::U64(1))])
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -278,10 +345,18 @@ pub(crate) mod tests {
         let long = decl(
             "Long",
             &["ping"],
-            vec![param("who", ScSpecTypeDef::Address, true), param("n", ScSpecTypeDef::U32, false)],
+            vec![
+                param("who", ScSpecTypeDef::Address, true),
+                param("n", ScSpecTypeDef::U32, false),
+            ],
             ScSpecEventDataFormat::SingleValue,
         );
-        let got = decode(&[short.clone(), long], &[sym("ping"), addr(1)], &ScVal::U32(4)).unwrap();
+        let got = decode(
+            &[short.clone(), long],
+            &[sym("ping"), addr(1)],
+            &ScVal::U32(4),
+        )
+        .unwrap();
         assert_eq!(got.name, "Long");
         // With only the loose one declared, it is still used.
         let got = decode(&[short], &[sym("ping"), addr(1)], &ScVal::U32(4)).unwrap();
@@ -293,10 +368,15 @@ pub(crate) mod tests {
         let d = decl(
             "Pair",
             &["pair"],
-            vec![param("a", ScSpecTypeDef::U32, false), param("b", ScSpecTypeDef::Symbol, false)],
+            vec![
+                param("a", ScSpecTypeDef::U32, false),
+                param("b", ScSpecTypeDef::Symbol, false),
+            ],
             ScSpecEventDataFormat::Vec,
         );
-        let data = ScVal::Vec(Some(ScVec(vec![ScVal::U32(1), sym("x")].try_into().unwrap())));
+        let data = ScVal::Vec(Some(ScVec(
+            vec![ScVal::U32(1), sym("x")].try_into().unwrap(),
+        )));
         let got = decode(&[d], &[sym("pair")], &data).unwrap();
         assert_eq!(Value::Object(got.fields), json!({ "a": 1, "b": "x" }));
     }

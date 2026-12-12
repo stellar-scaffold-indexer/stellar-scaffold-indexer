@@ -93,7 +93,12 @@ pub trait Rpc {
     fn health(&self) -> Result<Health, RpcError>;
     /// The code a contract id runs, read from the node's ledger state.
     fn contract_code(&self, contract_id: &str) -> Result<ContractCode, RpcError>;
-    fn get_events(&self, contract_id: &str, pos: &Position, limit: u32) -> Result<EventsPage, RpcError>;
+    fn get_events(
+        &self,
+        contract_id: &str,
+        pos: &Position,
+        limit: u32,
+    ) -> Result<EventsPage, RpcError>;
 }
 
 /// How many times one call is tried before giving up.
@@ -118,7 +123,10 @@ enum Attempt {
     /// A final answer, good or bad: retrying would not change it.
     Done(Result<Value, RpcError>),
     /// A temporary failure: the same request may work shortly.
-    Retry { why: String, retry_after: Option<Duration> },
+    Retry {
+        why: String,
+        retry_after: Option<Duration>,
+    },
 }
 
 impl HttpRpc {
@@ -133,7 +141,13 @@ impl HttpRpc {
             .http_status_as_error(false)
             .build()
             .into();
-        HttpRpc { url: url.to_string(), headers: Vec::new(), agent, base_delay, max_delay }
+        HttpRpc {
+            url: url.to_string(),
+            headers: Vec::new(),
+            agent,
+            base_delay,
+            max_delay,
+        }
     }
 
     /// The same client, sending these headers with every request.
@@ -151,12 +165,20 @@ impl HttpRpc {
                 Attempt::Retry { why, retry_after } => {
                     last = why;
                     if attempt + 1 < MAX_ATTEMPTS {
-                        std::thread::sleep(retry_delay(attempt, retry_after, self.base_delay, self.max_delay));
+                        std::thread::sleep(retry_delay(
+                            attempt,
+                            retry_after,
+                            self.base_delay,
+                            self.max_delay,
+                        ));
                     }
                 }
             }
         }
-        Err(RpcError::Other(format!("{method} to {}: {last} (gave up after {MAX_ATTEMPTS} attempts)", self.url)))
+        Err(RpcError::Other(format!(
+            "{method} to {}: {last} (gave up after {MAX_ATTEMPTS} attempts)",
+            self.url
+        )))
     }
 
     fn once(&self, method: &str, body: &Value) -> Attempt {
@@ -169,7 +191,10 @@ impl HttpRpc {
             // A malformed URL or header will not get better by waiting. The
             // message never includes the header values.
             Err(ureq::Error::BadUri(e)) => {
-                return Attempt::Done(Err(RpcError::Other(format!("{method} to {}: {e}", self.url))));
+                return Attempt::Done(Err(RpcError::Other(format!(
+                    "{method} to {}: {e}",
+                    self.url
+                ))));
             }
             Err(ureq::Error::Http(_)) => {
                 return Attempt::Done(Err(RpcError::Other(format!(
@@ -178,7 +203,12 @@ impl HttpRpc {
                 ))));
             }
             // Connection refused, DNS, timeout, reset: the node may be restarting.
-            Err(e) => return Attempt::Retry { why: e.to_string(), retry_after: None },
+            Err(e) => {
+                return Attempt::Retry {
+                    why: e.to_string(),
+                    retry_after: None,
+                };
+            }
         };
         let status = resp.status().as_u16();
         if matches!(status, 408 | 425 | 429 | 500 | 502 | 503 | 504) {
@@ -188,26 +218,49 @@ impl HttpRpc {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse::<u64>().ok())
                 .map(Duration::from_secs);
-            let why = if status == 429 { "rate limited (HTTP 429)".to_string() } else { format!("HTTP {status}") };
+            let why = if status == 429 {
+                "rate limited (HTTP 429)".to_string()
+            } else {
+                format!("HTTP {status}")
+            };
             return Attempt::Retry { why, retry_after };
         }
         if !(200..300).contains(&status) {
-            return Attempt::Done(Err(RpcError::Other(format!("{method} to {}: HTTP {status}", self.url))));
+            return Attempt::Done(Err(RpcError::Other(format!(
+                "{method} to {}: HTTP {status}",
+                self.url
+            ))));
         }
         let v: Value = match resp.body_mut().read_json() {
             Ok(v) => v,
             // The connection broke or timed out while the body was arriving
             // (large getEvents pages are the usual case): the node may be fine.
             Err(ureq::Error::Json(e)) if e.is_io() => {
-                return Attempt::Retry { why: format!("the response was cut off ({e})"), retry_after: None };
+                return Attempt::Retry {
+                    why: format!("the response was cut off ({e})"),
+                    retry_after: None,
+                };
             }
-            Err(e @ (ureq::Error::Io(_) | ureq::Error::Timeout(_) | ureq::Error::ConnectionFailed)) => {
-                return Attempt::Retry { why: format!("the response was cut off ({e})"), retry_after: None };
+            Err(
+                e @ (ureq::Error::Io(_) | ureq::Error::Timeout(_) | ureq::Error::ConnectionFailed),
+            ) => {
+                return Attempt::Retry {
+                    why: format!("the response was cut off ({e})"),
+                    retry_after: None,
+                };
             }
-            Err(e) => return Attempt::Done(Err(RpcError::Other(format!("{method}: unreadable response: {e}")))),
+            Err(e) => {
+                return Attempt::Done(Err(RpcError::Other(format!(
+                    "{method}: unreadable response: {e}"
+                ))));
+            }
         };
         if let Some(err) = v.get("error") {
-            let msg = err.get("message").and_then(Value::as_str).unwrap_or("unknown error").to_string();
+            let msg = err
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown error")
+                .to_string();
             return Attempt::Done(Err(classify(method, msg)));
         }
         Attempt::Done(
@@ -222,7 +275,12 @@ impl HttpRpc {
 /// if it gave one (in seconds), otherwise `base` doubled per attempt plus up
 /// to 25% jitter so several indexers do not retry in lockstep. Never more
 /// than `max`.
-pub fn retry_delay(attempt: u32, retry_after: Option<Duration>, base: Duration, max: Duration) -> Duration {
+pub fn retry_delay(
+    attempt: u32,
+    retry_after: Option<Duration>,
+    base: Duration,
+    max: Duration,
+) -> Duration {
     if let Some(d) = retry_after {
         return d.min(max);
     }
@@ -249,19 +307,30 @@ impl HttpRpc {
     /// Reads current ledger entries by key. Keys with no live entry (never
     /// created, or expired and archived) are simply absent from the answer.
     fn ledger_entries(&self, keys: &[LedgerKey]) -> Result<Vec<LedgerEntryData>, RpcError> {
-        let encoded: Result<Vec<String>, _> = keys.iter().map(|k| k.to_xdr_base64(Limits::none())).collect();
-        let encoded = encoded.map_err(|e| RpcError::Other(format!("getLedgerEntries: cannot encode key: {e}")))?;
-        let v = self.call("getLedgerEntries", json!({ "keys": encoded, "xdrFormat": "base64" }))?;
-        let entries = v.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
+        let encoded: Result<Vec<String>, _> = keys
+            .iter()
+            .map(|k| k.to_xdr_base64(Limits::none()))
+            .collect();
+        let encoded = encoded
+            .map_err(|e| RpcError::Other(format!("getLedgerEntries: cannot encode key: {e}")))?;
+        let v = self.call(
+            "getLedgerEntries",
+            json!({ "keys": encoded, "xdrFormat": "base64" }),
+        )?;
+        let entries = v
+            .get("entries")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
         entries
             .iter()
             .map(|e| {
-                let xdr = e
-                    .get("xdr")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| RpcError::Other("getLedgerEntries: an entry has no xdr".into()))?;
-                LedgerEntryData::from_xdr_base64(xdr, Limits::none())
-                    .map_err(|err| RpcError::Other(format!("getLedgerEntries: unreadable entry: {err}")))
+                let xdr = e.get("xdr").and_then(Value::as_str).ok_or_else(|| {
+                    RpcError::Other("getLedgerEntries: an entry has no xdr".into())
+                })?;
+                LedgerEntryData::from_xdr_base64(xdr, Limits::none()).map_err(|err| {
+                    RpcError::Other(format!("getLedgerEntries: unreadable entry: {err}"))
+                })
             })
             .collect()
     }
@@ -269,8 +338,9 @@ impl HttpRpc {
 
 impl Rpc for HttpRpc {
     fn contract_code(&self, contract_id: &str) -> Result<ContractCode, RpcError> {
-        let address = ScAddress::from_str(contract_id)
-            .map_err(|e| RpcError::Other(format!("{contract_id:?} is not a valid contract id: {e}")))?;
+        let address = ScAddress::from_str(contract_id).map_err(|e| {
+            RpcError::Other(format!("{contract_id:?} is not a valid contract id: {e}"))
+        })?;
         let instance_key = LedgerKey::ContractData(LedgerKeyContractData {
             contract: address,
             key: ScVal::LedgerKeyContractInstance,
@@ -281,24 +351,32 @@ impl Rpc for HttpRpc {
                 "contract {contract_id} not found on this network (wrong id or network, or its state has expired)"
             ))
         };
-        let Some(LedgerEntryData::ContractData(data)) = self.ledger_entries(&[instance_key])?.into_iter().next() else {
+        let Some(LedgerEntryData::ContractData(data)) =
+            self.ledger_entries(&[instance_key])?.into_iter().next()
+        else {
             return Err(not_found());
         };
         let ScVal::ContractInstance(instance) = data.val else {
-            return Err(RpcError::Other(format!("contract {contract_id}: its instance entry is not an instance")));
+            return Err(RpcError::Other(format!(
+                "contract {contract_id}: its instance entry is not an instance"
+            )));
         };
         match instance.executable {
             ContractExecutable::StellarAsset => Ok(ContractCode::StellarAsset),
             ContractExecutable::Wasm(hash) => {
                 let code_key = LedgerKey::ContractCode(LedgerKeyContractCode { hash });
                 match self.ledger_entries(&[code_key])?.into_iter().next() {
-                    Some(LedgerEntryData::ContractCode(c)) => Ok(ContractCode::Wasm(c.code.to_vec())),
+                    Some(LedgerEntryData::ContractCode(c)) => {
+                        Ok(ContractCode::Wasm(c.code.to_vec()))
+                    }
                     _ => Err(RpcError::Other(format!(
                         "contract {contract_id}: its Wasm is no longer on the node (archived); pass the file with --wasm"
                     ))),
                 }
             }
-            other => Ok(ContractCode::Other(format!("{other:?}").chars().take(60).collect())),
+            other => Ok(ContractCode::Other(
+                format!("{other:?}").chars().take(60).collect(),
+            )),
         }
     }
 
@@ -310,10 +388,18 @@ impl Rpc for HttpRpc {
                 .map(|n| n as u32)
                 .ok_or_else(|| RpcError::Other(format!("getHealth: missing {k}")))
         };
-        Ok(Health { oldest_ledger: n("oldestLedger")?, latest_ledger: n("latestLedger")? })
+        Ok(Health {
+            oldest_ledger: n("oldestLedger")?,
+            latest_ledger: n("latestLedger")?,
+        })
     }
 
-    fn get_events(&self, contract_id: &str, pos: &Position, limit: u32) -> Result<EventsPage, RpcError> {
+    fn get_events(
+        &self,
+        contract_id: &str,
+        pos: &Position,
+        limit: u32,
+    ) -> Result<EventsPage, RpcError> {
         let mut params = json!({
             "filters": [{ "type": "contract", "contractIds": [contract_id] }],
             "xdrFormat": "base64",
@@ -328,7 +414,8 @@ impl Rpc for HttpRpc {
             }
         }
         let v = self.call("getEvents", params)?;
-        serde_json::from_value(v).map_err(|e| RpcError::Other(format!("getEvents: unexpected response: {e}")))
+        serde_json::from_value(v)
+            .map_err(|e| RpcError::Other(format!("getEvents: unexpected response: {e}")))
     }
 }
 
@@ -353,7 +440,9 @@ mod tests {
 
     /// A tiny HTTP server that answers each request with the next scripted
     /// response, so retry behaviour is tested against a real socket.
-    fn scripted_server(responses: Vec<String>) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    fn scripted_server(
+        responses: Vec<String>,
+    ) -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
         use std::io::{BufRead, BufReader, Read, Write};
         use std::sync::atomic::{AtomicUsize, Ordering};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -362,7 +451,9 @@ mod tests {
         let counter = seen.clone();
         std::thread::spawn(move || {
             for response in responses {
-                let Ok((mut stream, _)) = listener.accept() else { return };
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut content_length = 0usize;
                 loop {
@@ -384,10 +475,14 @@ mod tests {
     }
 
     fn http(status: &str, headers: &str, body: &str) -> String {
-        format!("HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+        format!(
+            "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
     }
 
-    const HEALTH_OK: &str = r#"{"jsonrpc":"2.0","id":1,"result":{"oldestLedger":10,"latestLedger":20}}"#;
+    const HEALTH_OK: &str =
+        r#"{"jsonrpc":"2.0","id":1,"result":{"oldestLedger":10,"latestLedger":20}}"#;
 
     fn quick(url: &str) -> HttpRpc {
         HttpRpc::with_backoff(url, Duration::from_millis(1), Duration::from_millis(50))
@@ -398,7 +493,9 @@ mod tests {
             .iter()
             .map(|e| json!({ "key": "", "xdr": e.to_xdr_base64(Limits::none()).unwrap(), "lastModifiedLedgerSeq": 1 }))
             .collect();
-        let body = json!({ "jsonrpc": "2.0", "id": 1, "result": { "entries": list, "latestLedger": 99 } }).to_string();
+        let body =
+            json!({ "jsonrpc": "2.0", "id": 1, "result": { "entries": list, "latestLedger": 99 } })
+                .to_string();
         http("200 OK", "Content-Type: application/json\r\n", &body)
     }
 
@@ -409,7 +506,10 @@ mod tests {
             contract: ScAddress::from_str(contract_id).unwrap(),
             key: ScVal::LedgerKeyContractInstance,
             durability: ContractDataDurability::Persistent,
-            val: ScVal::ContractInstance(ScContractInstance { executable, storage: None }),
+            val: ScVal::ContractInstance(ScContractInstance {
+                executable,
+                storage: None,
+            }),
         })
     }
 
@@ -426,10 +526,16 @@ mod tests {
             code: wasm.clone().try_into().unwrap(),
         });
         let (url, seen) = scripted_server(vec![
-            entries_response(&[instance_entry(SOME_CONTRACT, ContractExecutable::Wasm(hash))]),
+            entries_response(&[instance_entry(
+                SOME_CONTRACT,
+                ContractExecutable::Wasm(hash),
+            )]),
             entries_response(&[code]),
         ]);
-        assert_eq!(quick(&url).contract_code(SOME_CONTRACT).unwrap(), ContractCode::Wasm(wasm));
+        assert_eq!(
+            quick(&url).contract_code(SOME_CONTRACT).unwrap(),
+            ContractCode::Wasm(wasm)
+        );
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
@@ -440,7 +546,9 @@ mod tests {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let Ok((mut stream, _)) = listener.accept() else { return };
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
             let mut reader = BufReader::new(stream.try_clone().unwrap());
             let (mut lines, mut content_length) = (Vec::new(), 0usize);
             loop {
@@ -463,16 +571,26 @@ mod tests {
 
     #[test]
     fn configured_headers_are_sent_with_the_request() {
-        let (url, seen) = capturing_server(http("200 OK", "Content-Type: application/json\r\n", HEALTH_OK));
+        let (url, seen) = capturing_server(http(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            HEALTH_OK,
+        ));
         let rpc = quick(&url).with_headers(vec![("Authorization".into(), "Bearer s3cret".into())]);
         rpc.health().unwrap();
         let lines = seen.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(lines.iter().any(|l| l.eq_ignore_ascii_case("authorization: Bearer s3cret")), "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .any(|l| l.eq_ignore_ascii_case("authorization: Bearer s3cret")),
+            "{lines:?}"
+        );
     }
 
     #[test]
     fn a_header_the_http_library_rejects_is_reported_without_its_value() {
-        let rpc = quick("http://127.0.0.1:9").with_headers(vec![("Bad Name".into(), "very-secret-value".into())]);
+        let rpc = quick("http://127.0.0.1:9")
+            .with_headers(vec![("Bad Name".into(), "very-secret-value".into())]);
         let err = rpc.health().unwrap_err().to_string();
         assert!(err.contains("RPC headers"), "{err}");
         assert!(!err.contains("very-secret-value"), "{err}");
@@ -480,22 +598,37 @@ mod tests {
 
     #[test]
     fn a_stellar_asset_contract_has_no_wasm() {
-        let (url, _) = scripted_server(vec![entries_response(&[instance_entry(SOME_CONTRACT, ContractExecutable::StellarAsset)])]);
-        assert_eq!(quick(&url).contract_code(SOME_CONTRACT).unwrap(), ContractCode::StellarAsset);
+        let (url, _) = scripted_server(vec![entries_response(&[instance_entry(
+            SOME_CONTRACT,
+            ContractExecutable::StellarAsset,
+        )])]);
+        assert_eq!(
+            quick(&url).contract_code(SOME_CONTRACT).unwrap(),
+            ContractCode::StellarAsset
+        );
     }
 
     #[test]
     fn a_missing_contract_and_archived_code_are_explained() {
         let (url, _) = scripted_server(vec![entries_response(&[])]);
-        let err = quick(&url).contract_code(SOME_CONTRACT).unwrap_err().to_string();
+        let err = quick(&url)
+            .contract_code(SOME_CONTRACT)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("not found on this network"), "{err}");
 
         let hash = stellar_xdr::Hash([1u8; 32]);
         let (url, _) = scripted_server(vec![
-            entries_response(&[instance_entry(SOME_CONTRACT, ContractExecutable::Wasm(hash))]),
+            entries_response(&[instance_entry(
+                SOME_CONTRACT,
+                ContractExecutable::Wasm(hash),
+            )]),
             entries_response(&[]),
         ]);
-        let err = quick(&url).contract_code(SOME_CONTRACT).unwrap_err().to_string();
+        let err = quick(&url)
+            .contract_code(SOME_CONTRACT)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("--wasm"), "{err}");
     }
 
@@ -515,7 +648,10 @@ mod tests {
     fn a_node_that_stays_down_is_given_up_on_with_a_clear_error() {
         let (url, seen) = scripted_server(vec![http("503 Service Unavailable", "", ""); 4]);
         let err = quick(&url).health().unwrap_err().to_string();
-        assert!(err.contains("HTTP 503") && err.contains("gave up after 4 attempts"), "{err}");
+        assert!(
+            err.contains("HTTP 503") && err.contains("gave up after 4 attempts"),
+            "{err}"
+        );
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
     }
 
@@ -523,7 +659,10 @@ mod tests {
     fn a_response_cut_off_mid_body_is_retried() {
         // Promises 500 bytes, delivers 20, then the connection closes.
         let cut = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 500\r\nConnection: close\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\"".to_string();
-        let (url, seen) = scripted_server(vec![cut, http("200 OK", "Content-Type: application/json\r\n", HEALTH_OK)]);
+        let (url, seen) = scripted_server(vec![
+            cut,
+            http("200 OK", "Content-Type: application/json\r\n", HEALTH_OK),
+        ]);
         let health = quick(&url).health().unwrap();
         assert_eq!(health.latest_ledger, 20);
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
@@ -531,7 +670,11 @@ mod tests {
 
     #[test]
     fn a_complete_but_invalid_body_is_not_retried() {
-        let (url, seen) = scripted_server(vec![http("200 OK", "Content-Type: application/json\r\n", "this is not json")]);
+        let (url, seen) = scripted_server(vec![http(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            "this is not json",
+        )]);
         let err = quick(&url).health().unwrap_err().to_string();
         assert!(err.contains("unreadable response"), "{err}");
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
@@ -541,22 +684,36 @@ mod tests {
     fn a_permanent_error_is_not_retried() {
         let (url, seen) = scripted_server(vec![http("400 Bad Request", "", "")]);
         let err = quick(&url).health().unwrap_err().to_string();
-        assert!(err.contains("HTTP 400") && !err.contains("gave up"), "{err}");
+        assert!(
+            err.contains("HTTP 400") && !err.contains("gave up"),
+            "{err}"
+        );
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
     fn an_unreachable_node_is_retried_then_reported() {
         // Nothing listens here: bind a port, then free it.
-        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let err = quick(&format!("http://127.0.0.1:{port}")).health().unwrap_err().to_string();
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let err = quick(&format!("http://127.0.0.1:{port}"))
+            .health()
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("gave up after 4 attempts"), "{err}");
     }
 
     #[test]
     fn a_jsonrpc_error_in_a_200_is_final_and_still_classified() {
         let body = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"startLedger must be within the ledger range: 10 - 20"}}"#;
-        let (url, seen) = scripted_server(vec![http("200 OK", "Content-Type: application/json\r\n", body)]);
+        let (url, seen) = scripted_server(vec![http(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            body,
+        )]);
         let err = quick(&url)
             .get_events("CAAA", &Position::StartLedger(1), 10)
             .unwrap_err();
@@ -568,20 +725,35 @@ mod tests {
     fn retry_delay_honours_retry_after_and_otherwise_backs_off_with_a_cap() {
         let (base, max) = (Duration::from_millis(100), Duration::from_secs(2));
         // The node's own instruction wins, but never beyond the cap.
-        assert_eq!(retry_delay(0, Some(Duration::from_secs(1)), base, max), Duration::from_secs(1));
-        assert_eq!(retry_delay(0, Some(Duration::from_secs(600)), base, max), max);
+        assert_eq!(
+            retry_delay(0, Some(Duration::from_secs(1)), base, max),
+            Duration::from_secs(1)
+        );
+        assert_eq!(
+            retry_delay(0, Some(Duration::from_secs(600)), base, max),
+            max
+        );
         // Without it: doubling, with at most 25% jitter on top.
         for (attempt, floor) in [(0u32, 100u64), (1, 200), (2, 400), (3, 800)] {
             let d = retry_delay(attempt, None, base, max).as_millis() as u64;
-            assert!(d >= floor && d <= floor + floor / 4 + 1, "attempt {attempt}: {d}ms");
+            assert!(
+                d >= floor && d <= floor + floor / 4 + 1,
+                "attempt {attempt}: {d}ms"
+            );
         }
         assert_eq!(retry_delay(10, None, base, max), max);
     }
 
     #[test]
     fn classifies_out_of_range() {
-        let e = classify("getEvents", "startLedger must be within the ledger range: 10 - 20".into());
+        let e = classify(
+            "getEvents",
+            "startLedger must be within the ledger range: 10 - 20".into(),
+        );
         assert!(matches!(e, RpcError::OutOfRange(_)));
-        assert!(matches!(classify("getEvents", "boom".into()), RpcError::Other(_)));
+        assert!(matches!(
+            classify("getEvents", "boom".into()),
+            RpcError::Other(_)
+        ));
     }
 }

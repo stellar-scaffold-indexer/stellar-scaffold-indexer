@@ -39,7 +39,8 @@ impl Config {
     pub fn from_value(v: Option<&serde_json::Value>) -> Result<Config, String> {
         match v {
             None | Some(serde_json::Value::Null) => Ok(Config::default()),
-            Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("invalid indexer config in scaffold.yml: {e}")),
+            Some(v) => serde_json::from_value(v.clone())
+                .map_err(|e| format!("invalid indexer config in scaffold.yml: {e}")),
         }
     }
 
@@ -53,7 +54,10 @@ impl Config {
     pub fn ts_out_dir(&self, root: &Path) -> Option<PathBuf> {
         match &self.ts_out_dir {
             Some(d) => Some(root.join(d)),
-            None => root.join("app-lib").is_dir().then(|| root.join("app-lib").join("indexer")),
+            None => root
+                .join("app-lib")
+                .is_dir()
+                .then(|| root.join("app-lib").join("indexer")),
         }
     }
 }
@@ -81,7 +85,9 @@ pub fn post_deploy(ctx: &DeployContext, rpc: &dyn Rpc) -> Result<Vec<String>, St
     let section = match section {
         Ok(s) => s,
         Err(e) => {
-            out.push(format!("indexer: could not read the contract spec ({e}); events will be stored undecoded"));
+            out.push(format!(
+                "indexer: could not read the contract spec ({e}); events will be stored undecoded"
+            ));
             None
         }
     };
@@ -129,7 +135,11 @@ pub fn post_deploy(ctx: &DeployContext, rpc: &dyn Rpc) -> Result<Vec<String>, St
                     ctx.contract_name
                 ));
             }
-            row.start_ledger = health.map(|h| h.latest_ledger.saturating_sub(FRESH_LOOKBACK).max(h.oldest_ledger));
+            row.start_ledger = health.map(|h| {
+                h.latest_ledger
+                    .saturating_sub(FRESH_LOOKBACK)
+                    .max(h.oldest_ledger)
+            });
             row.cursor = None;
             row.scanned_through = None;
             match row.start_ledger {
@@ -147,7 +157,11 @@ pub fn post_deploy(ctx: &DeployContext, rpc: &dyn Rpc) -> Result<Vec<String>, St
     };
     db.upsert_contract(&row)?;
     for old in db.retire_others(&row)? {
-        out.push(format!("indexer: stopped tracking the previous {} deployment {}", row.name, short(&old)));
+        out.push(format!(
+            "indexer: stopped tracking the previous {} deployment {}",
+            row.name,
+            short(&old)
+        ));
     }
     out.push(format!(
         "indexer: tracking {} ({}) on {} {from}; {} event declaration{}",
@@ -161,25 +175,38 @@ pub fn post_deploy(ctx: &DeployContext, rpc: &dyn Rpc) -> Result<Vec<String>, St
     if let Some(dir) = cfg.ts_out_dir(root) {
         write_ts(&dir, &row.name, &decls, cfg.port.unwrap_or(DEFAULT_PORT))?;
         let rel = dir.strip_prefix(root).unwrap_or(&dir);
-        out.push(format!("indexer: wrote {}/{}.ts", rel.display().to_string().replace('\\', "/"), row.name));
+        out.push(format!(
+            "indexer: wrote {}/{}.ts",
+            rel.display().to_string().replace('\\', "/"),
+            row.name
+        ));
     } else {
         out.push("indexer: no app-lib folder, so no TypeScript client was written (set ts_out_dir to choose where)".to_string());
     }
     Ok(out)
 }
 
-pub fn write_ts(dir: &Path, name: &str, decls: &[stellar_xdr::ScSpecEventV0], port: u16) -> Result<(), String> {
+pub fn write_ts(
+    dir: &Path,
+    name: &str,
+    decls: &[stellar_xdr::ScSpecEventV0],
+    port: u16,
+) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
     let write = |file: &str, body: String| {
         let p = dir.join(file);
         std::fs::write(&p, body).map_err(|e| format!("write {}: {e}", p.display()))
     };
-    write("client.ts", tsgen::client_module(&format!("http://127.0.0.1:{port}")))?;
+    write(
+        "client.ts",
+        tsgen::client_module(&format!("http://127.0.0.1:{port}")),
+    )?;
     write(&format!("{name}.ts"), tsgen::contract_module(name, decls))
 }
 
 pub fn run_post_deploy(input: &str) -> Result<Vec<String>, String> {
-    let ctx: DeployContext = serde_json::from_str(input).map_err(|e| format!("indexer: unreadable post-deploy input: {e}"))?;
+    let ctx: DeployContext = serde_json::from_str(input)
+        .map_err(|e| format!("indexer: unreadable post-deploy input: {e}"))?;
     let rpc = HttpRpc::new(&ctx.network.rpc_url);
     post_deploy(&ctx, &rpc)
 }
@@ -235,7 +262,11 @@ mod tests {
         std::fs::remove_dir_all(root.join("app-lib")).unwrap();
         let node = FakeNode::new(vec![], 1_000, 200_000);
         let out = post_deploy(&ctx(&root, "fresh", CID), &node).unwrap();
-        assert!(out.iter().any(|l| l.contains("no TypeScript client was written")), "{out:?}");
+        assert!(
+            out.iter()
+                .any(|l| l.contains("no TypeScript client was written")),
+            "{out:?}"
+        );
         assert!(!root.join("app-lib").exists());
     }
 
@@ -248,7 +279,11 @@ mod tests {
         assert_eq!(db.contract(CID).unwrap().unwrap().start_ledger, None);
         let new_id = "CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
         let out = post_deploy(&ctx(&root, "fresh", new_id), &node).unwrap();
-        assert!(out.iter().any(|l| l.contains("stopped tracking the previous token")), "{out:?}");
+        assert!(
+            out.iter()
+                .any(|l| l.contains("stopped tracking the previous token")),
+            "{out:?}"
+        );
         let old = db.contract(CID).unwrap().unwrap();
         assert!(!old.active);
         assert_eq!(db.contracts(true).unwrap().len(), 1);

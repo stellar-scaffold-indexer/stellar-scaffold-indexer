@@ -27,7 +27,10 @@ use crate::indexer::{PollReport, poll_all, short};
 use crate::rpc::{HttpRpc, PAGE_LIMIT, Rpc};
 
 #[derive(Parser)]
-#[command(version, about = "Index your Scaffold Stellar contracts' events into SQLite and serve them")]
+#[command(
+    version,
+    about = "Index your Scaffold Stellar contracts' events into SQLite and serve them"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -45,7 +48,9 @@ struct Location {
 
 impl Location {
     fn db_path(&self) -> PathBuf {
-        self.db.clone().unwrap_or_else(|| self.project.join(hooks::DEFAULT_DB))
+        self.db
+            .clone()
+            .unwrap_or_else(|| self.project.join(hooks::DEFAULT_DB))
     }
 }
 
@@ -97,10 +102,17 @@ enum Command {
         #[command(flatten)]
         loc: Location,
         /// The contract id (C…). Not needed with --from-scaffold.
-        #[arg(required_unless_present = "from_scaffold", conflicts_with = "from_scaffold")]
+        #[arg(
+            required_unless_present = "from_scaffold",
+            conflicts_with = "from_scaffold"
+        )]
         contract_id: Option<String>,
         /// Name to index it under; it names the TypeScript module and the `contract=` query.
-        #[arg(long, required_unless_present = "from_scaffold", conflicts_with = "from_scaffold")]
+        #[arg(
+            long,
+            required_unless_present = "from_scaffold",
+            conflicts_with = "from_scaffold"
+        )]
         name: Option<String>,
         /// Take every contract pinned by id in scaffold.yml (asked of
         /// `stellar-scaffold config show`), instead of naming one.
@@ -176,11 +188,16 @@ fn headers_for(auth: Option<&Auth>, url: &str) -> Vec<(String, String)> {
 fn run(cli: Cli) -> Result<(), String> {
     match cli.command {
         Command::Manifest => {
-            println!("{}", serde_json::to_string(&hooks::manifest()).map_err(|e| e.to_string())?);
+            println!(
+                "{}",
+                serde_json::to_string(&hooks::manifest()).map_err(|e| e.to_string())?
+            );
         }
         Command::PostDeploy => {
             let mut input = String::new();
-            std::io::stdin().read_to_string(&mut input).map_err(|e| e.to_string())?;
+            std::io::stdin()
+                .read_to_string(&mut input)
+                .map_err(|e| e.to_string())?;
             for line in hooks::run_post_deploy(&input)? {
                 println!("{line}");
             }
@@ -189,19 +206,53 @@ fn run(cli: Cli) -> Result<(), String> {
             let mut sink = String::new();
             let _ = std::io::stdin().read_to_string(&mut sink);
         }
-        Command::Sync { loc, from_scaffold, network } => {
+        Command::Sync {
+            loc,
+            from_scaffold,
+            network,
+        } => {
             let mut db = Db::open(&loc.db_path())?;
-            let auth = if from_scaffold { prepare_from_scaffold(&db, &loc.project, network.as_deref(), None, hooks::DEFAULT_PORT) } else { None };
+            let auth = if from_scaffold {
+                prepare_from_scaffold(
+                    &db,
+                    &loc.project,
+                    network.as_deref(),
+                    None,
+                    hooks::DEFAULT_PORT,
+                )
+            } else {
+                None
+            };
             let failed = sync_once(&mut db, &mut Reporter::default(), &rpc_with(auth.as_ref()));
             if failed > 0 {
-                return Err(format!("{failed} contract(s) could not be polled; `status` shows why"));
+                return Err(format!(
+                    "{failed} contract(s) could not be polled; `status` shows why"
+                ));
             }
         }
         Command::Status { loc } => print_status(&Db::open(&loc.db_path())?)?,
-        Command::Track { loc, contract_id, name, from_scaffold, network, env, rpc_url, passphrase, from_ledger, wasm, port } => {
+        Command::Track {
+            loc,
+            contract_id,
+            name,
+            from_scaffold,
+            network,
+            env,
+            rpc_url,
+            passphrase,
+            from_ledger,
+            wasm,
+            port,
+        } => {
             let db = Db::open(&loc.db_path())?;
             if from_scaffold {
-                return match track_from_scaffold(&db, &loc.project, network.as_deref(), from_ledger, port) {
+                return match track_from_scaffold(
+                    &db,
+                    &loc.project,
+                    network.as_deref(),
+                    from_ledger,
+                    port,
+                ) {
                     (_, 0) => Ok(()),
                     (_, failed) => Err(format!("{failed} pinned contract(s) could not be tracked")),
                 };
@@ -210,7 +261,9 @@ fn run(cli: Cli) -> Result<(), String> {
             let (rpc_url, network_passphrase) =
                 track::resolve_network(&network, rpc_url.as_deref(), passphrase.as_deref())?;
             let wasm = match wasm {
-                Some(p) => Some(std::fs::read(&p).map_err(|e| format!("read {}: {e}", p.display()))?),
+                Some(p) => {
+                    Some(std::fs::read(&p).map_err(|e| format!("read {}: {e}", p.display()))?)
+                }
                 None => None,
             };
             let rpc = HttpRpc::new(&rpc_url);
@@ -221,12 +274,21 @@ fn run(cli: Cli) -> Result<(), String> {
                 rpc_url,
                 network_passphrase,
             };
-            let options = track::Options { from_ledger, wasm, project_root: loc.project.clone(), port: Some(port) };
+            let options = track::Options {
+                from_ledger,
+                wasm,
+                project_root: loc.project.clone(),
+                port: Some(port),
+            };
             for line in track::track(&db, &rpc, &target, &options)? {
                 println!("{line}");
             }
         }
-        Command::Rescan { loc, contract, from_ledger } => {
+        Command::Rescan {
+            loc,
+            contract,
+            from_ledger,
+        } => {
             let db = Db::open(&loc.db_path())?;
             let rows: Vec<_> = db
                 .contracts(false)?
@@ -238,14 +300,28 @@ fn run(cli: Cli) -> Result<(), String> {
             }
             for c in rows {
                 db.set_position(&c.contract_id, Some(from_ledger), None)?;
-                println!("{} ({}) will be scanned again from ledger {from_ledger}", c.name, short(&c.contract_id));
+                println!(
+                    "{} ({}) will be scanned again from ledger {from_ledger}",
+                    c.name,
+                    short(&c.contract_id)
+                );
             }
         }
-        Command::Serve { loc, port, interval, from_scaffold, network } => {
+        Command::Serve {
+            loc,
+            port,
+            interval,
+            from_scaffold,
+            network,
+        } => {
             let path = loc.db_path();
             let mut poll_db = Db::open(&path)?;
             // A problem reading the Scaffold config must not stop contracts that are already tracked.
-            let auth = if from_scaffold { prepare_from_scaffold(&poll_db, &loc.project, network.as_deref(), None, port) } else { None };
+            let auth = if from_scaffold {
+                prepare_from_scaffold(&poll_db, &loc.project, network.as_deref(), None, port)
+            } else {
+                None
+            };
             let rpc_for = rpc_with(auth.as_ref());
             let http_db = Db::open(&path)?;
             let server = tiny_http::Server::http(("127.0.0.1", port))
@@ -258,11 +334,18 @@ fn run(cli: Cli) -> Result<(), String> {
                 );
             }
             std::thread::spawn(move || server::serve(server, http_db));
-            let mut reporter = Reporter { retrying: true, ..Default::default() };
+            let mut reporter = Reporter {
+                retrying: true,
+                ..Default::default()
+            };
             let mut failed_rounds = 0u32;
             loop {
                 let failed = sync_once(&mut poll_db, &mut reporter, &rpc_for);
-                failed_rounds = if failed > 0 { failed_rounds.saturating_add(1) } else { 0 };
+                failed_rounds = if failed > 0 {
+                    failed_rounds.saturating_add(1)
+                } else {
+                    0
+                };
                 std::thread::sleep(next_wait(interval, failed_rounds));
             }
         }
@@ -272,14 +355,26 @@ fn run(cli: Cli) -> Result<(), String> {
 
 /// Reads the Scaffold network, tracks the contracts it pins, and returns the
 /// RPC credentials for polling. `None` if the config could not be read.
-fn prepare_from_scaffold(db: &Db, project: &std::path::Path, network: Option<&str>, from_ledger: Option<u32>, port: u16) -> Option<Auth> {
+fn prepare_from_scaffold(
+    db: &Db,
+    project: &std::path::Path,
+    network: Option<&str>,
+    from_ledger: Option<u32>,
+    port: u16,
+) -> Option<Auth> {
     track_from_scaffold(db, project, network, from_ledger, port).0
 }
 
 /// Tracks the contracts pinned by id on a Scaffold network and prints what
 /// happened. Returns the RPC credentials (if the config was read) and how
 /// many contracts failed.
-fn track_from_scaffold(db: &Db, project: &std::path::Path, network: Option<&str>, from_ledger: Option<u32>, port: u16) -> (Option<Auth>, usize) {
+fn track_from_scaffold(
+    db: &Db,
+    project: &std::path::Path,
+    network: Option<&str>,
+    from_ledger: Option<u32>,
+    port: u16,
+) -> (Option<Auth>, usize) {
     let resolved = match scaffold::load(project, network) {
         Ok(r) => r,
         Err(e) => {
@@ -287,16 +382,31 @@ fn track_from_scaffold(db: &Db, project: &std::path::Path, network: Option<&str>
             return (None, 1);
         }
     };
-    let auth = Auth { rpc_url: resolved.rpc_url.clone(), headers: resolved.headers.clone() };
+    let auth = Auth {
+        rpc_url: resolved.rpc_url.clone(),
+        headers: resolved.headers.clone(),
+    };
     if !auth.headers.is_empty() {
         let names: Vec<&str> = auth.headers.iter().map(|(k, _)| k.as_str()).collect();
-        println!("indexer: using the RPC header(s) {} from the Scaffold config for {}", names.join(", "), auth.rpc_url);
+        println!(
+            "indexer: using the RPC header(s) {} from the Scaffold config for {}",
+            names.join(", "),
+            auth.rpc_url
+        );
     }
     if resolved.pinned.is_empty() {
-        println!("indexer: no contracts are pinned by id on the Scaffold network {:?}", resolved.network);
+        println!(
+            "indexer: no contracts are pinned by id on the Scaffold network {:?}",
+            resolved.network
+        );
         return (Some(auth), 0);
     }
-    let options = track::Options { from_ledger, project_root: project.to_path_buf(), port: Some(port), ..Default::default() };
+    let options = track::Options {
+        from_ledger,
+        project_root: project.to_path_buf(),
+        port: Some(port),
+        ..Default::default()
+    };
     let mut failed = 0;
     let outcomes = track::track_pinned(db, &rpc_with(Some(&auth)), &resolved, &options);
     for outcome in outcomes {
@@ -313,7 +423,11 @@ fn track_from_scaffold(db: &Db, project: &std::path::Path, network: Option<&str>
 
 /// Polls every tracked contract once and prints what changed. Returns how
 /// many contracts could not be polled.
-fn sync_once(db: &mut Db, reporter: &mut Reporter, rpc_for: &dyn Fn(&str) -> Box<dyn Rpc>) -> usize {
+fn sync_once(
+    db: &mut Db,
+    reporter: &mut Reporter,
+    rpc_for: &dyn Fn(&str) -> Box<dyn Rpc>,
+) -> usize {
     let mut log = |l: String| println!("indexer: {l}");
     match poll_all(db, rpc_for, PAGE_LIMIT, &mut log) {
         Ok(results) => {
@@ -349,7 +463,11 @@ impl Reporter {
         match result {
             Ok(r) => {
                 let recovered = self.failing.remove(&c.contract_id).is_some();
-                let added = if r.inserted > 0 { format!("+{} events", r.inserted) } else { String::new() };
+                let added = if r.inserted > 0 {
+                    format!("+{} events", r.inserted)
+                } else {
+                    String::new()
+                };
                 match (recovered, added.is_empty()) {
                     (true, true) => Some(format!("{who}: polling works again")),
                     (true, false) => Some(format!("{who}: polling works again, {added}")),
@@ -362,7 +480,11 @@ impl Reporter {
                     return None;
                 }
                 self.failing.insert(c.contract_id.clone(), e.clone());
-                let note = if self.retrying { " (still retrying; the same error is not repeated)" } else { "" };
+                let note = if self.retrying {
+                    " (still retrying; the same error is not repeated)"
+                } else {
+                    ""
+                };
                 Some(format!("{who}: {e}{note}"))
             }
         }
@@ -374,7 +496,10 @@ impl Reporter {
 /// interval itself, if that is longer).
 fn next_wait(interval: u64, failed_rounds: u32) -> Duration {
     let base = interval.max(1);
-    Duration::from_secs(base.saturating_mul(1u64 << failed_rounds.min(6)).min(60.max(base)))
+    Duration::from_secs(
+        base.saturating_mul(1u64 << failed_rounds.min(6))
+            .min(60.max(base)),
+    )
 }
 
 fn ago(secs: u64) -> String {
@@ -401,7 +526,9 @@ fn print_status(db: &Db) -> Result<(), String> {
             c.env,
             c.contract_id,
             db.event_count(&c.contract_id)?,
-            c.scanned_through.map(|l| l.to_string()).unwrap_or_else(|| "nothing yet".into()),
+            c.scanned_through
+                .map(|l| l.to_string())
+                .unwrap_or_else(|| "nothing yet".into()),
         );
         if let Some(n) = &c.note {
             println!("    {n}");
@@ -410,7 +537,10 @@ fn print_status(db: &Db) -> Result<(), String> {
         if let Some(err) = &poll.last_error {
             println!("    POLLING FAILS: {err}");
             match poll.last_ok_at {
-                Some(t) => println!("    last good poll: {} ago, so the data may be stale", ago(db::now().saturating_sub(t))),
+                Some(t) => println!(
+                    "    last good poll: {} ago, so the data may be stale",
+                    ago(db::now().saturating_sub(t))
+                ),
                 None => println!("    no poll has worked yet"),
             }
         } else if let (Some(node), Some(done)) = (poll.node_latest_ledger, c.scanned_through) {
@@ -420,7 +550,10 @@ fn print_status(db: &Db) -> Result<(), String> {
             }
         }
         for g in gaps {
-            println!("    GAP ledgers {}-{}: {}", g.from_ledger, g.to_ledger, g.reason);
+            println!(
+                "    GAP ledgers {}-{}: {}",
+                g.from_ledger, g.to_ledger, g.reason
+            );
         }
     }
     Ok(())
@@ -448,13 +581,17 @@ mod tests {
     }
 
     fn ok(inserted: usize) -> Result<PollReport, String> {
-        Ok(PollReport { inserted, ..Default::default() })
+        Ok(PollReport {
+            inserted,
+            ..Default::default()
+        })
     }
 
     #[test]
     fn a_repeating_error_is_printed_once_and_recovery_is_announced() {
         let (mut r, c) = (Reporter::default(), contract("CAAAAAAAAAAAAAAAAAAAAAAAA"));
-        let down: Result<PollReport, String> = Err("getHealth to https://rpc: connection refused".into());
+        let down: Result<PollReport, String> =
+            Err("getHealth to https://rpc: connection refused".into());
 
         let first = r.line(&c, &down).unwrap();
         assert!(first.contains("connection refused"));
@@ -479,22 +616,33 @@ mod tests {
             rpc_url: "https://mainnet.example/rpc".into(),
             headers: vec![("Authorization".into(), "Bearer k".into())],
         };
-        assert_eq!(headers_for(Some(&auth), "https://mainnet.example/rpc").len(), 1);
+        assert_eq!(
+            headers_for(Some(&auth), "https://mainnet.example/rpc").len(),
+            1
+        );
         assert!(headers_for(Some(&auth), "https://soroban-testnet.stellar.org").is_empty());
         assert!(headers_for(None, "https://mainnet.example/rpc").is_empty());
     }
 
     #[test]
     fn the_long_running_loop_says_it_keeps_retrying() {
-        let mut r = Reporter { retrying: true, ..Default::default() };
-        let line = r.line(&contract("CAAAAAAAAAAAAAAAAAAAAAAAA"), &Err("boom".into())).unwrap();
+        let mut r = Reporter {
+            retrying: true,
+            ..Default::default()
+        };
+        let line = r
+            .line(&contract("CAAAAAAAAAAAAAAAAAAAAAAAA"), &Err("boom".into()))
+            .unwrap();
         assert!(line.contains("still retrying"), "{line}");
     }
 
     #[test]
     fn each_contract_is_tracked_separately() {
         let mut r = Reporter::default();
-        let (a, b) = (contract("CAAAAAAAAAAAAAAAAAAAAAAAA"), contract("CBBBBBBBBBBBBBBBBBBBBBBBB"));
+        let (a, b) = (
+            contract("CAAAAAAAAAAAAAAAAAAAAAAAA"),
+            contract("CBBBBBBBBBBBBBBBBBBBBBBBB"),
+        );
         let down: Result<PollReport, String> = Err("boom".into());
         assert!(r.line(&a, &down).is_some());
         assert!(r.line(&b, &down).is_some());
