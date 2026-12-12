@@ -3,8 +3,14 @@
 
 use std::time::Duration;
 
+use std::str::FromStr;
+
 use serde::Deserialize;
 use serde_json::{Value, json};
+use stellar_xdr::{
+    ContractDataDurability, ContractExecutable, LedgerEntryData, LedgerKey, LedgerKeyContractCode,
+    LedgerKeyContractData, Limits, ReadXdr, ScAddress, ScVal, WriteXdr,
+};
 
 /// Largest page we ask for. Nodes cap `limit` (10,000 on stellar-rpc's
 /// default); 1,000 keeps responses small.
@@ -73,8 +79,20 @@ impl std::fmt::Display for RpcError {
     }
 }
 
+/// What a deployed contract runs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ContractCode {
+    Wasm(Vec<u8>),
+    /// A built-in Stellar Asset Contract: no Wasm, so no event spec.
+    StellarAsset,
+    /// Any other kind of executable; the text says which.
+    Other(String),
+}
+
 pub trait Rpc {
     fn health(&self) -> Result<Health, RpcError>;
+    /// The code a contract id runs, read from the node's ledger state.
+    fn contract_code(&self, contract_id: &str) -> Result<ContractCode, RpcError>;
     fn get_events(&self, contract_id: &str, pos: &Position, limit: u32) -> Result<EventsPage, RpcError>;
 }
 
@@ -199,7 +217,63 @@ pub fn classify(method: &str, msg: String) -> RpcError {
     }
 }
 
+impl HttpRpc {
+    /// Reads current ledger entries by key. Keys with no live entry (never
+    /// created, or expired and archived) are simply absent from the answer.
+    fn ledger_entries(&self, keys: &[LedgerKey]) -> Result<Vec<LedgerEntryData>, RpcError> {
+        let encoded: Result<Vec<String>, _> = keys.iter().map(|k| k.to_xdr_base64(Limits::none())).collect();
+        let encoded = encoded.map_err(|e| RpcError::Other(format!("getLedgerEntries: cannot encode key: {e}")))?;
+        let v = self.call("getLedgerEntries", json!({ "keys": encoded, "xdrFormat": "base64" }))?;
+        let entries = v.get("entries").and_then(Value::as_array).cloned().unwrap_or_default();
+        entries
+            .iter()
+            .map(|e| {
+                let xdr = e
+                    .get("xdr")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| RpcError::Other("getLedgerEntries: an entry has no xdr".into()))?;
+                LedgerEntryData::from_xdr_base64(xdr, Limits::none())
+                    .map_err(|err| RpcError::Other(format!("getLedgerEntries: unreadable entry: {err}")))
+            })
+            .collect()
+    }
+}
+
 impl Rpc for HttpRpc {
+    fn contract_code(&self, contract_id: &str) -> Result<ContractCode, RpcError> {
+        let address = ScAddress::from_str(contract_id)
+            .map_err(|e| RpcError::Other(format!("{contract_id:?} is not a valid contract id: {e}")))?;
+        let instance_key = LedgerKey::ContractData(LedgerKeyContractData {
+            contract: address,
+            key: ScVal::LedgerKeyContractInstance,
+            durability: ContractDataDurability::Persistent,
+        });
+        let not_found = || {
+            RpcError::Other(format!(
+                "contract {contract_id} not found on this network (wrong id or network, or its state has expired)"
+            ))
+        };
+        let Some(LedgerEntryData::ContractData(data)) = self.ledger_entries(&[instance_key])?.into_iter().next() else {
+            return Err(not_found());
+        };
+        let ScVal::ContractInstance(instance) = data.val else {
+            return Err(RpcError::Other(format!("contract {contract_id}: its instance entry is not an instance")));
+        };
+        match instance.executable {
+            ContractExecutable::StellarAsset => Ok(ContractCode::StellarAsset),
+            ContractExecutable::Wasm(hash) => {
+                let code_key = LedgerKey::ContractCode(LedgerKeyContractCode { hash });
+                match self.ledger_entries(&[code_key])?.into_iter().next() {
+                    Some(LedgerEntryData::ContractCode(c)) => Ok(ContractCode::Wasm(c.code.to_vec())),
+                    _ => Err(RpcError::Other(format!(
+                        "contract {contract_id}: its Wasm is no longer on the node (archived); pass the file with --wasm"
+                    ))),
+                }
+            }
+            other => Ok(ContractCode::Other(format!("{other:?}").chars().take(60).collect())),
+        }
+    }
+
     fn health(&self) -> Result<Health, RpcError> {
         let v = self.call("getHealth", Value::Null)?;
         let n = |k: &str| {
@@ -289,6 +363,67 @@ mod tests {
 
     fn quick(url: &str) -> HttpRpc {
         HttpRpc::with_backoff(url, Duration::from_millis(1), Duration::from_millis(50))
+    }
+
+    fn entries_response(entries: &[LedgerEntryData]) -> String {
+        let list: Vec<Value> = entries
+            .iter()
+            .map(|e| json!({ "key": "", "xdr": e.to_xdr_base64(Limits::none()).unwrap(), "lastModifiedLedgerSeq": 1 }))
+            .collect();
+        let body = json!({ "jsonrpc": "2.0", "id": 1, "result": { "entries": list, "latestLedger": 99 } }).to_string();
+        http("200 OK", "Content-Type: application/json\r\n", &body)
+    }
+
+    fn instance_entry(contract_id: &str, executable: ContractExecutable) -> LedgerEntryData {
+        use stellar_xdr::{ContractDataEntry, ExtensionPoint, ScContractInstance};
+        LedgerEntryData::ContractData(ContractDataEntry {
+            ext: ExtensionPoint::V0,
+            contract: ScAddress::from_str(contract_id).unwrap(),
+            key: ScVal::LedgerKeyContractInstance,
+            durability: ContractDataDurability::Persistent,
+            val: ScVal::ContractInstance(ScContractInstance { executable, storage: None }),
+        })
+    }
+
+    const SOME_CONTRACT: &str = "CB2PWFKIFMJA6XUP2WJCTFC2PA5ZNZ735D6C2UUF556FDAMQK2UQASAY";
+
+    #[test]
+    fn a_contracts_code_is_found_through_its_instance_entry() {
+        use stellar_xdr::{ContractCodeEntry, ContractCodeEntryExt, Hash};
+        let hash = Hash([7u8; 32]);
+        let wasm = b"\0asm\x01\0\0\0".to_vec();
+        let code = LedgerEntryData::ContractCode(ContractCodeEntry {
+            ext: ContractCodeEntryExt::V0,
+            hash: hash.clone(),
+            code: wasm.clone().try_into().unwrap(),
+        });
+        let (url, seen) = scripted_server(vec![
+            entries_response(&[instance_entry(SOME_CONTRACT, ContractExecutable::Wasm(hash))]),
+            entries_response(&[code]),
+        ]);
+        assert_eq!(quick(&url).contract_code(SOME_CONTRACT).unwrap(), ContractCode::Wasm(wasm));
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_stellar_asset_contract_has_no_wasm() {
+        let (url, _) = scripted_server(vec![entries_response(&[instance_entry(SOME_CONTRACT, ContractExecutable::StellarAsset)])]);
+        assert_eq!(quick(&url).contract_code(SOME_CONTRACT).unwrap(), ContractCode::StellarAsset);
+    }
+
+    #[test]
+    fn a_missing_contract_and_archived_code_are_explained() {
+        let (url, _) = scripted_server(vec![entries_response(&[])]);
+        let err = quick(&url).contract_code(SOME_CONTRACT).unwrap_err().to_string();
+        assert!(err.contains("not found on this network"), "{err}");
+
+        let hash = stellar_xdr::Hash([1u8; 32]);
+        let (url, _) = scripted_server(vec![
+            entries_response(&[instance_entry(SOME_CONTRACT, ContractExecutable::Wasm(hash))]),
+            entries_response(&[]),
+        ]);
+        let err = quick(&url).contract_code(SOME_CONTRACT).unwrap_err().to_string();
+        assert!(err.contains("--wasm"), "{err}");
     }
 
     #[test]

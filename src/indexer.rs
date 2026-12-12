@@ -242,7 +242,7 @@ pub(crate) mod tests {
     use std::cell::RefCell;
     use stellar_xdr::{ScSpecEntry, WriteXdr};
 
-    pub const CID: &str = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM";
+    pub const CID: &str = "CB2PWFKIFMJA6XUP2WJCTFC2PA5ZNZ735D6C2UUF556FDAMQK2UQASAY";
 
     fn toid(ledger: u32, tx: u32, op: u32) -> i64 {
         (i64::from(ledger) << 32) | (i64::from(tx) << 12) | i64::from(op)
@@ -279,17 +279,25 @@ pub(crate) mod tests {
         pub requests: RefCell<u32>,
         /// When set, every call fails like an unreachable node.
         pub down: std::cell::Cell<bool>,
+        /// What `contract_code` answers; `None` means "no such contract".
+        pub code: Option<crate::rpc::ContractCode>,
     }
 
     impl FakeNode {
         pub fn new(events: Vec<RawEvent>, oldest: u32, latest: u32) -> Self {
             let mut events = events;
             events.sort_by(|a, b| a.id.cmp(&b.id));
-            FakeNode { events, oldest, latest, silent: false, requests: RefCell::new(0), down: std::cell::Cell::new(false) }
+            FakeNode { events, oldest, latest, silent: false, requests: RefCell::new(0), down: std::cell::Cell::new(false), code: None }
         }
     }
 
     impl Rpc for FakeNode {
+        fn contract_code(&self, contract_id: &str) -> Result<crate::rpc::ContractCode, RpcError> {
+            self.code
+                .clone()
+                .ok_or_else(|| RpcError::Other(format!("contract {contract_id} not found on this network")))
+        }
+
         fn health(&self) -> Result<Health, RpcError> {
             if self.down.get() {
                 return Err(RpcError::Other("getHealth to fake: connection refused".into()));
@@ -364,6 +372,9 @@ pub(crate) mod tests {
     /// Lets a test keep control of a fake node that `poll_all` also uses.
     struct Shared(std::rc::Rc<FakeNode>);
     impl Rpc for Shared {
+        fn contract_code(&self, id: &str) -> Result<crate::rpc::ContractCode, RpcError> {
+            self.0.contract_code(id)
+        }
         fn health(&self) -> Result<Health, RpcError> {
             self.0.health()
         }
