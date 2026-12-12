@@ -1,0 +1,250 @@
+//! The Scaffold extension side: `manifest` and the `post-deploy` hook.
+
+use std::path::{Path, PathBuf};
+
+use serde::Deserialize;
+use stellar_scaffold_ext_types::{DeployContext, DeployKind, ExtensionManifest, HookName};
+
+use crate::db::{ContractRow, Db};
+use crate::indexer::short;
+use crate::rpc::{Health, HttpRpc, Rpc};
+use crate::{spec, tsgen};
+
+pub const DEFAULT_DB: &str = ".scaffold-indexer/events.sqlite";
+pub const DEFAULT_PORT: u16 = 8787;
+
+/// A fresh deploy is indexed from this many ledgers (about an hour) before the
+/// hook ran, so the constructor's and `after_deploy` calls' events are kept.
+/// The contract did not exist earlier, so this cannot pick up anything else.
+pub const FRESH_LOOKBACK: u32 = 720;
+
+/// Per-extension settings from `scaffold.yml`:
+///
+/// ```yaml
+/// extensions:
+///   indexer:
+///     db_path: .scaffold-indexer/events.sqlite
+///     ts_out_dir: app-lib/indexer
+///     port: 8787
+/// ```
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Config {
+    pub db_path: Option<String>,
+    pub ts_out_dir: Option<String>,
+    pub port: Option<u16>,
+}
+
+impl Config {
+    pub fn from_value(v: Option<&serde_json::Value>) -> Result<Config, String> {
+        match v {
+            None | Some(serde_json::Value::Null) => Ok(Config::default()),
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| format!("invalid indexer config in scaffold.yml: {e}")),
+        }
+    }
+
+    pub fn db_path(&self, root: &Path) -> PathBuf {
+        root.join(self.db_path.as_deref().unwrap_or(DEFAULT_DB))
+    }
+
+    /// Where to write the TypeScript modules: the configured directory, or
+    /// `app-lib/indexer` when the project has an `app-lib` (Scaffold's
+    /// frontend template). `None` for contracts-only projects.
+    pub fn ts_out_dir(&self, root: &Path) -> Option<PathBuf> {
+        match &self.ts_out_dir {
+            Some(d) => Some(root.join(d)),
+            None => root.join("app-lib").is_dir().then(|| root.join("app-lib").join("indexer")),
+        }
+    }
+}
+
+pub fn manifest() -> ExtensionManifest {
+    ExtensionManifest {
+        name: "indexer".into(),
+        version: env!("CARGO_PKG_VERSION").into(),
+        hooks: vec![HookName::PostDeploy.as_str().into()],
+    }
+}
+
+pub fn post_deploy(ctx: &DeployContext, rpc: &dyn Rpc) -> Result<Vec<String>, String> {
+    let mut out = Vec::new();
+    let cfg = Config::from_value(ctx.compile.config.as_ref())?;
+    let Some(id) = ctx.contract_id.clone() else {
+        return Ok(out);
+    };
+    let root = &ctx.compile.project_root;
+    let db = Db::open(&cfg.db_path(root))?;
+
+    let section = std::fs::read(&ctx.wasm_path)
+        .map_err(|e| format!("read {}: {e}", ctx.wasm_path.display()))
+        .and_then(|w| spec::spec_section(&w));
+    let section = match section {
+        Ok(s) => s,
+        Err(e) => {
+            out.push(format!("indexer: could not read the contract spec ({e}); events will be stored undecoded"));
+            None
+        }
+    };
+    let decls = spec::events_from_section(section.as_deref());
+    let health: Option<Health> = match rpc.health() {
+        Ok(h) => Some(h),
+        Err(e) => {
+            out.push(format!("indexer: RPC not reachable ({e}); the start ledger will be chosen on the first poll"));
+            None
+        }
+    };
+
+    let existing = db.contract(&id)?;
+    let mut row = existing.clone().unwrap_or_else(|| ContractRow {
+        contract_id: id.clone(),
+        name: String::new(),
+        env: String::new(),
+        rpc_url: String::new(),
+        network_passphrase: String::new(),
+        wasm_hash: None,
+        spec: None,
+        start_ledger: None,
+        cursor: None,
+        scanned_through: None,
+        active: true,
+        note: None,
+    });
+    row.name = ctx.contract_name.clone();
+    row.env = ctx.compile.env.clone();
+    row.rpc_url = ctx.network.rpc_url.clone();
+    row.network_passphrase = ctx.network.network_passphrase.clone();
+    row.wasm_hash = Some(ctx.wasm_hash.clone());
+    row.spec = section;
+    row.active = true;
+    row.note = None;
+
+    let from = match &ctx.deploy_kind {
+        Some(DeployKind::Fresh) => {
+            if existing.is_some() {
+                // The same id deployed fresh again: the network was reset, so the
+                // stored events belong to a chain that no longer exists.
+                let n = db.clear_history(&id)?;
+                out.push(format!(
+                    "indexer: {} was deployed fresh at an id it already had (network reset); cleared {n} old events",
+                    ctx.contract_name
+                ));
+            }
+            row.start_ledger = health.map(|h| h.latest_ledger.saturating_sub(FRESH_LOOKBACK).max(h.oldest_ledger));
+            row.cursor = None;
+            row.scanned_through = None;
+            match row.start_ledger {
+                Some(l) => format!("from ledger {l}"),
+                None => "from the oldest ledger the node holds".into(),
+            }
+        }
+        _ if existing.is_none() => {
+            // Already deployed before the indexer was added: index all the
+            // history the node still holds.
+            row.start_ledger = None;
+            "from the oldest ledger the node holds".into()
+        }
+        _ => "continuing where it left off".into(),
+    };
+    db.upsert_contract(&row)?;
+    for old in db.retire_others(&row)? {
+        out.push(format!("indexer: stopped tracking the previous {} deployment {}", row.name, short(&old)));
+    }
+    out.push(format!(
+        "indexer: tracking {} ({}) on {} {from}; {} event declaration{}",
+        row.name,
+        short(&id),
+        row.env,
+        decls.len(),
+        if decls.len() == 1 { "" } else { "s" }
+    ));
+
+    if let Some(dir) = cfg.ts_out_dir(root) {
+        write_ts(&dir, &row.name, &decls, cfg.port.unwrap_or(DEFAULT_PORT))?;
+        let rel = dir.strip_prefix(root).unwrap_or(&dir);
+        out.push(format!("indexer: wrote {}/{}.ts", rel.display().to_string().replace('\\', "/"), row.name));
+    }
+    Ok(out)
+}
+
+pub fn write_ts(dir: &Path, name: &str, decls: &[stellar_xdr::ScSpecEventV0], port: u16) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    let write = |file: &str, body: String| {
+        let p = dir.join(file);
+        std::fs::write(&p, body).map_err(|e| format!("write {}: {e}", p.display()))
+    };
+    write("client.ts", tsgen::client_module(&format!("http://127.0.0.1:{port}")))?;
+    write(&format!("{name}.ts"), tsgen::contract_module(name, decls))
+}
+
+pub fn run_post_deploy(input: &str) -> Result<Vec<String>, String> {
+    let ctx: DeployContext = serde_json::from_str(input).map_err(|e| format!("indexer: unreadable post-deploy input: {e}"))?;
+    let rpc = HttpRpc::new(&ctx.network.rpc_url);
+    post_deploy(&ctx, &rpc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::indexer::tests::{CID, FakeNode};
+    use serde_json::json;
+
+    fn ctx(root: &Path, kind: &str, id: &str) -> DeployContext {
+        serde_json::from_value(json!({
+            "config": { "port": 9000 },
+            "project_root": root,
+            "env": "testnet",
+            "wasm_out_dir": root,
+            "source_dirs": [],
+            "wasm_paths": {},
+            "network": { "rpc_url": "fake", "network_passphrase": "Test SDF Network ; September 2015", "network_name": "testnet" },
+            "contract_name": "token",
+            "wasm_path": root.join("missing.wasm"),
+            "wasm_hash": "ab",
+            "contract_id": id,
+            "deploy_kind": kind,
+        }))
+        .unwrap()
+    }
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ssi-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("app-lib")).unwrap();
+        d
+    }
+
+    #[test]
+    fn fresh_deploy_tracks_from_recent_ledgers_and_writes_typescript() {
+        let root = tmp("fresh");
+        let node = FakeNode::new(vec![], 1_000, 200_000);
+        let out = post_deploy(&ctx(&root, "fresh", CID), &node).unwrap();
+        assert!(out.iter().any(|l| l.contains("tracking token")), "{out:?}");
+        let db = Db::open(&root.join(DEFAULT_DB)).unwrap();
+        let c = db.contract(CID).unwrap().unwrap();
+        assert_eq!(c.start_ledger, Some(200_000 - FRESH_LOOKBACK));
+        let client = std::fs::read_to_string(root.join("app-lib/indexer/client.ts")).unwrap();
+        assert!(client.contains("\"http://127.0.0.1:9000\""));
+        assert!(root.join("app-lib/indexer/token.ts").is_file());
+    }
+
+    #[test]
+    fn existing_deploy_backfills_retained_history_and_redeploy_retires_old_id() {
+        let root = tmp("redeploy");
+        let node = FakeNode::new(vec![], 1_000, 200_000);
+        post_deploy(&ctx(&root, "unchanged", CID), &node).unwrap();
+        let db = Db::open(&root.join(DEFAULT_DB)).unwrap();
+        assert_eq!(db.contract(CID).unwrap().unwrap().start_ledger, None);
+        let new_id = "CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+        let out = post_deploy(&ctx(&root, "fresh", new_id), &node).unwrap();
+        assert!(out.iter().any(|l| l.contains("stopped tracking the previous token")), "{out:?}");
+        let old = db.contract(CID).unwrap().unwrap();
+        assert!(!old.active);
+        assert_eq!(db.contracts(true).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn rejects_unknown_config_keys() {
+        assert!(Config::from_value(Some(&json!({ "dbpath": "x" }))).is_err());
+        assert!(Config::from_value(None).is_ok());
+    }
+}
