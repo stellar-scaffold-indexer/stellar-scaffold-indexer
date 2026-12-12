@@ -30,6 +30,9 @@ use crate::spec;
 /// quickstart, or a testnet reset).
 const RESET_MARGIN: u32 = 10;
 
+/// Why a range was never indexed; shown next to the range in `status`.
+pub const GAP_REASON: &str = "the RPC node no longer held these ledgers, so events in them were not indexed";
+
 /// Upper bound on requests per contract per poll, so one contract with a
 /// long backlog cannot starve the others. The next poll continues.
 const MAX_REQUESTS_PER_POLL: usize = 50;
@@ -88,11 +91,14 @@ pub fn poll_contract(
 
         if pos_ledger < health.oldest_ledger {
             let (from, to) = (pos_ledger, health.oldest_ledger - 1);
-            let reason = format!(
-                "the RPC node no longer holds ledgers {from}-{to}, so events in them were not indexed"
-            );
-            log(format!("WARNING {} ({}): {reason}", c.name, short(&c.contract_id)));
-            db.record_gap(&c.contract_id, from, to, &reason)?;
+            log(format!(
+                "WARNING {} ({}): the RPC node no longer holds ledgers {from}-{to}, so events in them were not indexed",
+                c.name,
+                short(&c.contract_id)
+            ));
+            // The stored reason names no ledgers: neighbouring gaps are merged
+            // into one range, so numbers in the text would go stale.
+            db.record_gap(&c.contract_id, from, to, GAP_REASON)?;
             report.gaps.push((from, to));
             c.cursor = None;
             c.start_ledger = Some(health.oldest_ledger);

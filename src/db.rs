@@ -291,14 +291,40 @@ impl Db {
             .map_err(e)
     }
 
+    /// Records ledgers that could not be indexed. A range that overlaps or
+    /// touches ranges already recorded is merged with them, so scanning the
+    /// same history again (for example `rescan`) never piles up duplicates.
     pub fn record_gap(&self, id: &str, from: u32, to: u32, reason: &str) -> R<()> {
-        self.conn
-            .execute(
-                "INSERT INTO gaps (contract_id, from_ledger, to_ledger, detected_at, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![id, from, to, now() as i64, reason],
-            )
-            .map(|_| ())
-            .map_err(e)
+        let tx = self.conn.unchecked_transaction().map_err(e)?;
+        let (mut lo, mut hi, mut detected) = (i64::from(from), i64::from(to), now() as i64);
+        let touching: Vec<(i64, i64, i64)> = {
+            let mut st = tx
+                .prepare(
+                    "SELECT from_ledger, to_ledger, detected_at FROM gaps \
+                     WHERE contract_id = ?1 AND from_ledger <= ?3 + 1 AND to_ledger >= ?2 - 1",
+                )
+                .map_err(e)?;
+            st.query_map(params![id, lo, hi], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(e)?
+                .collect::<Result<_, _>>()
+                .map_err(e)?
+        };
+        for (f, t, d) in touching {
+            lo = lo.min(f);
+            hi = hi.max(t);
+            detected = detected.min(d);
+        }
+        tx.execute(
+            "DELETE FROM gaps WHERE contract_id = ?1 AND from_ledger <= ?3 + 1 AND to_ledger >= ?2 - 1",
+            params![id, lo, hi],
+        )
+        .map_err(e)?;
+        tx.execute(
+            "INSERT INTO gaps (contract_id, from_ledger, to_ledger, detected_at, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, lo, hi, detected, reason],
+        )
+        .map_err(e)?;
+        tx.commit().map_err(e)
     }
 
     pub fn gaps(&self, id: &str) -> R<Vec<Gap>> {
@@ -460,6 +486,45 @@ mod tests {
         let db = Db::open(&path).unwrap();
         assert_eq!(db.contract("CAAA").unwrap().unwrap().name, "token");
         assert_eq!(user_version(&path), MIGRATIONS.len() as i64);
+    }
+
+    fn ranges(db: &Db) -> Vec<(u32, u32)> {
+        db.gaps("C1").unwrap().iter().map(|g| (g.from_ledger, g.to_ledger)).collect()
+    }
+
+    #[test]
+    fn recording_the_same_gap_again_adds_nothing() {
+        let db = Db::memory();
+        db.record_gap("C1", 1000, 6000, "r").unwrap();
+        db.record_gap("C1", 1000, 6000, "r").unwrap();
+        assert_eq!(ranges(&db), vec![(1000, 6000)]);
+    }
+
+    #[test]
+    fn overlapping_and_touching_gaps_become_one_range() {
+        let db = Db::memory();
+        db.record_gap("C1", 1000, 6000, "r").unwrap();
+        // A later rescan: the node's oldest ledger moved on, so the range grew.
+        db.record_gap("C1", 1000, 9000, "r").unwrap();
+        assert_eq!(ranges(&db), vec![(1000, 9000)]);
+        // Directly after the range: touches it, so it extends it.
+        db.record_gap("C1", 9001, 9500, "r").unwrap();
+        assert_eq!(ranges(&db), vec![(1000, 9500)]);
+        // Far away: stays separate.
+        db.record_gap("C1", 20000, 21000, "r").unwrap();
+        assert_eq!(ranges(&db), vec![(1000, 9500), (20000, 21000)]);
+        // One range bridging both joins them.
+        db.record_gap("C1", 9400, 20100, "r").unwrap();
+        assert_eq!(ranges(&db), vec![(1000, 21000)]);
+    }
+
+    #[test]
+    fn gaps_of_different_contracts_stay_apart() {
+        let db = Db::memory();
+        db.record_gap("C1", 1, 100, "r").unwrap();
+        db.record_gap("C2", 1, 100, "r").unwrap();
+        assert_eq!(db.gaps("C1").unwrap().len(), 1);
+        assert_eq!(db.gaps("C2").unwrap().len(), 1);
     }
 
     #[test]
