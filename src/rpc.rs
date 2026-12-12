@@ -196,6 +196,14 @@ impl HttpRpc {
         }
         let v: Value = match resp.body_mut().read_json() {
             Ok(v) => v,
+            // The connection broke or timed out while the body was arriving
+            // (large getEvents pages are the usual case): the node may be fine.
+            Err(ureq::Error::Json(e)) if e.is_io() => {
+                return Attempt::Retry { why: format!("the response was cut off ({e})"), retry_after: None };
+            }
+            Err(e @ (ureq::Error::Io(_) | ureq::Error::Timeout(_) | ureq::Error::ConnectionFailed)) => {
+                return Attempt::Retry { why: format!("the response was cut off ({e})"), retry_after: None };
+            }
             Err(e) => return Attempt::Done(Err(RpcError::Other(format!("{method}: unreadable response: {e}")))),
         };
         if let Some(err) = v.get("error") {
@@ -509,6 +517,24 @@ mod tests {
         let err = quick(&url).health().unwrap_err().to_string();
         assert!(err.contains("HTTP 503") && err.contains("gave up after 4 attempts"), "{err}");
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    #[test]
+    fn a_response_cut_off_mid_body_is_retried() {
+        // Promises 500 bytes, delivers 20, then the connection closes.
+        let cut = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 500\r\nConnection: close\r\n\r\n{\"jsonrpc\":\"2.0\",\"id\"".to_string();
+        let (url, seen) = scripted_server(vec![cut, http("200 OK", "Content-Type: application/json\r\n", HEALTH_OK)]);
+        let health = quick(&url).health().unwrap();
+        assert_eq!(health.latest_ledger, 20);
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_complete_but_invalid_body_is_not_retried() {
+        let (url, seen) = scripted_server(vec![http("200 OK", "Content-Type: application/json\r\n", "this is not json")]);
+        let err = quick(&url).health().unwrap_err().to_string();
+        assert!(err.contains("unreadable response"), "{err}");
+        assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
