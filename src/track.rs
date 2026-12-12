@@ -16,6 +16,7 @@ use crate::db::{ContractRow, Db};
 use crate::hooks::{Config, DEFAULT_PORT, write_ts};
 use crate::indexer::short;
 use crate::rpc::{ContractCode, Rpc};
+use crate::scaffold::Resolved;
 use crate::spec;
 
 /// Where and what to track.
@@ -159,6 +160,38 @@ pub fn track(db: &Db, rpc: &dyn Rpc, target: &Target, options: &Options) -> Resu
         ),
     }
     Ok(out)
+}
+
+/// What happened to one pinned contract.
+pub struct PinnedOutcome {
+    pub name: String,
+    pub result: Result<Vec<String>, String>,
+}
+
+/// Tracks every contract the Scaffold config pins by id on `network`. One
+/// failing contract does not stop the others; each outcome is reported.
+pub fn track_pinned(
+    db: &Db,
+    rpc_for: &dyn Fn(&str) -> Box<dyn Rpc>,
+    network: &Resolved,
+    options: &Options,
+) -> Vec<PinnedOutcome> {
+    let rpc = rpc_for(&network.rpc_url);
+    network
+        .pinned
+        .iter()
+        .map(|p| {
+            let target = Target {
+                contract_id: p.contract_id.clone(),
+                name: p.name.clone(),
+                env: network.network.clone(),
+                rpc_url: network.rpc_url.clone(),
+                network_passphrase: network.passphrase.clone(),
+            };
+            let options = Options { from_ledger: options.from_ledger, wasm: None, project_root: options.project_root.clone(), port: options.port };
+            PinnedOutcome { name: p.name.clone(), result: track(db, rpc.as_ref(), &target, &options) }
+        })
+        .collect()
 }
 
 fn display(p: &Path) -> String {
@@ -330,6 +363,42 @@ mod tests {
         let out = track(&db, &node, &target(), &Options { project_root: root.clone(), ..Default::default() }).unwrap();
         assert!(out.iter().any(|l| l.contains("no TypeScript client was written")), "{out:?}");
         assert!(!root.join("app-lib").exists());
+    }
+
+    #[test]
+    fn contracts_a_scaffold_network_pins_are_all_tracked_and_one_failure_does_not_stop_the_rest() {
+        use crate::indexer::tests::Shared;
+        use crate::scaffold::Pinned;
+        let node = std::rc::Rc::new(node_with_code(Some(ContractCode::Wasm(wasm_with_transfer_spec()))));
+        let db = Db::memory();
+        let shared = node.clone();
+        let rpc_for = move |_: &str| -> Box<dyn Rpc> { Box::new(Shared(shared.clone())) };
+        let network = Resolved {
+            network: "testnet".into(),
+            rpc_url: "fake".into(),
+            passphrase: "Test SDF Network ; September 2015".into(),
+            headers: vec![],
+            pinned: vec![
+                Pinned { name: "token".into(), contract_id: CID.into() },
+                Pinned { name: "broken".into(), contract_id: "not-an-id".into() },
+            ],
+        };
+        let options = Options { project_root: project("pinned-set"), ..Default::default() };
+
+        let outcomes = track_pinned(&db, &rpc_for, &network, &options);
+        assert_eq!(outcomes.len(), 2);
+        assert!(outcomes[0].result.is_ok());
+        assert!(outcomes[1].result.as_ref().unwrap_err().contains("not a contract id"));
+
+        // The good one is stored under the Scaffold network's name, so the
+        // hook-registered and pinned contracts of one network share an `env`.
+        let row = db.contract(CID).unwrap().unwrap();
+        assert_eq!((row.name.as_str(), row.env.as_str()), ("token", "testnet"));
+        assert!(options.project_root.join("app-lib/indexer/token.ts").is_file());
+
+        // Running it again is harmless: progress is kept.
+        let again = track_pinned(&db, &rpc_for, &network, &options);
+        assert!(again[0].result.as_ref().unwrap().iter().any(|l| l.contains("continuing where it left off")));
     }
 
     #[test]

@@ -370,7 +370,7 @@ pub(crate) mod tests {
     }
 
     /// Lets a test keep control of a fake node that `poll_all` also uses.
-    struct Shared(std::rc::Rc<FakeNode>);
+    pub(crate) struct Shared(pub std::rc::Rc<FakeNode>);
     impl Rpc for Shared {
         fn contract_code(&self, id: &str) -> Result<crate::rpc::ContractCode, RpcError> {
             self.0.contract_code(id)

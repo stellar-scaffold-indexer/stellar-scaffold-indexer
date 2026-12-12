@@ -7,6 +7,7 @@ mod decode;
 mod hooks;
 mod indexer;
 mod rpc;
+mod scaffold;
 mod scval;
 mod server;
 mod spec;
@@ -65,6 +66,13 @@ enum Command {
         /// Seconds between polls.
         #[arg(long, default_value_t = 5)]
         interval: u64,
+        /// First track the contracts pinned by id in scaffold.yml (as
+        /// `track --from-scaffold` does), so a dev script can start everything in one line.
+        #[arg(long)]
+        from_scaffold: bool,
+        /// With --from-scaffold: the Scaffold network to read (default: what Scaffold builds for).
+        #[arg(long, requires = "from_scaffold")]
+        network: Option<String>,
     },
     /// Poll once, then exit.
     Sync {
@@ -81,27 +89,33 @@ enum Command {
     Track {
         #[command(flatten)]
         loc: Location,
-        /// The contract id (C…).
-        contract_id: String,
+        /// The contract id (C…). Not needed with --from-scaffold.
+        #[arg(required_unless_present = "from_scaffold", conflicts_with = "from_scaffold")]
+        contract_id: Option<String>,
         /// Name to index it under; it names the TypeScript module and the `contract=` query.
+        #[arg(long, required_unless_present = "from_scaffold", conflicts_with = "from_scaffold")]
+        name: Option<String>,
+        /// Take every contract pinned by id in scaffold.yml (asked of
+        /// `stellar-scaffold config show`), instead of naming one.
         #[arg(long)]
-        name: String,
-        /// Network: testnet and local have default RPC URLs; mainnet and
+        from_scaffold: bool,
+        /// Network. Default `testnet`, or with --from-scaffold whatever Scaffold
+        /// would build for. testnet and local have default RPC URLs; mainnet and
         /// futurenet need --rpc-url; any other name needs --rpc-url and --passphrase.
-        #[arg(long, default_value = "testnet")]
-        network: String,
+        #[arg(long)]
+        network: Option<String>,
         /// Stored as the contract's network label (defaults to --network). `?env=` selects by it.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "from_scaffold")]
         env: Option<String>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "from_scaffold")]
         rpc_url: Option<String>,
-        #[arg(long)]
+        #[arg(long, conflicts_with = "from_scaffold")]
         passphrase: Option<String>,
         /// First ledger to index; without it, the oldest ledger the node holds.
         #[arg(long)]
         from_ledger: Option<u32>,
         /// Read the event declarations from this Wasm file instead of the node.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "from_scaffold")]
         wasm: Option<PathBuf>,
         /// Port `serve` listens on, baked into the generated TypeScript client.
         #[arg(long, default_value_t = hooks::DEFAULT_PORT)]
@@ -160,18 +174,26 @@ fn run(cli: Cli) -> Result<(), String> {
             }
         }
         Command::Status { loc } => print_status(&Db::open(&loc.db_path())?)?,
-        Command::Track { loc, contract_id, name, network, env, rpc_url, passphrase, from_ledger, wasm, port } => {
+        Command::Track { loc, contract_id, name, from_scaffold, network, env, rpc_url, passphrase, from_ledger, wasm, port } => {
+            let db = Db::open(&loc.db_path())?;
+            if from_scaffold {
+                let failed = track_from_scaffold(&db, &loc.project, network.as_deref(), from_ledger, port);
+                if failed > 0 {
+                    return Err(format!("{failed} pinned contract(s) could not be tracked"));
+                }
+                return Ok(());
+            }
+            let network = network.unwrap_or_else(|| "testnet".into());
             let (rpc_url, network_passphrase) =
                 track::resolve_network(&network, rpc_url.as_deref(), passphrase.as_deref())?;
             let wasm = match wasm {
                 Some(p) => Some(std::fs::read(&p).map_err(|e| format!("read {}: {e}", p.display()))?),
                 None => None,
             };
-            let db = Db::open(&loc.db_path())?;
             let rpc = HttpRpc::new(&rpc_url);
             let target = track::Target {
-                contract_id,
-                name,
+                contract_id: contract_id.ok_or("a contract id is required")?,
+                name: name.ok_or("--name is required")?,
                 env: env.unwrap_or(network),
                 rpc_url,
                 network_passphrase,
@@ -196,9 +218,13 @@ fn run(cli: Cli) -> Result<(), String> {
                 println!("{} ({}) will be scanned again from ledger {from_ledger}", c.name, short(&c.contract_id));
             }
         }
-        Command::Serve { loc, port, interval } => {
+        Command::Serve { loc, port, interval, from_scaffold, network } => {
             let path = loc.db_path();
             let mut poll_db = Db::open(&path)?;
+            if from_scaffold {
+                // A problem here must not stop contracts that are already tracked.
+                track_from_scaffold(&poll_db, &loc.project, network.as_deref(), None, port);
+            }
             let http_db = Db::open(&path)?;
             let server = tiny_http::Server::http(("127.0.0.1", port))
                 .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
@@ -220,6 +246,34 @@ fn run(cli: Cli) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Tracks the contracts pinned by id on a Scaffold network and prints what
+/// happened. Returns how many failed.
+fn track_from_scaffold(db: &Db, project: &std::path::Path, network: Option<&str>, from_ledger: Option<u32>, port: u16) -> usize {
+    let resolved = match scaffold::load(project, network) {
+        Ok(r) => r,
+        Err(e) => {
+            println!("indexer: {e}");
+            return 1;
+        }
+    };
+    if resolved.pinned.is_empty() {
+        println!("indexer: no contracts are pinned by id on the Scaffold network {:?}", resolved.network);
+        return 0;
+    }
+    let options = track::Options { from_ledger, project_root: project.to_path_buf(), port: Some(port), ..Default::default() };
+    let mut failed = 0;
+    for outcome in track::track_pinned(db, &rpc_for, &resolved, &options) {
+        match outcome.result {
+            Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
+            Err(e) => {
+                failed += 1;
+                println!("indexer: {}: {e}", outcome.name);
+            }
+        }
+    }
+    failed
 }
 
 /// Polls every tracked contract once and prints what changed. Returns how
