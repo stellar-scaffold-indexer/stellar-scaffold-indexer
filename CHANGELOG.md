@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+Fixes from an independent security review of 0.2.1.
+
+- Security: names from a contract's spec (enum and error-enum cases, unresolved type names) and the contract name were written into `/* */` comments of the generated TypeScript without escaping `*/`, so a contract author could write code into `app-lib/indexer/<name>.ts`. They are now escaped.
+- Security: the HTTP client followed redirects and sent custom RPC headers (an API key) on to the redirect target. Redirects are no longer followed; a 3xx answer is reported as an error.
+- Security: XDR from the network and from contract specs is now read with a depth limit (500), so deeply nested hostile data is an error and not a stack overflow.
+- Corrected documentation: SECURITY.md said the database holds no keys (a key in the RPC URL is stored with it), that URLs are never printed with a key (the filter covers lowercase `http://` and `https://` only), and did not say that generated TypeScript comes from untrusted spec data.
+- Known and not yet fixed: control characters in text from an RPC node reach the terminal; the contract name given to `track` is not validated as a file name; `.scaffold-indexer/` has no `.gitignore`; the server has no limits on slow or oversized local requests.
+
 ## 0.2.1
 
 Security fixes, and two bugs found by checking against real contracts on testnet and a fresh Scaffold app.

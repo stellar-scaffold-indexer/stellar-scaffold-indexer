@@ -4,8 +4,9 @@
 //! network with everything already resolved: `extends` applied, `${env.X}`
 //! substituted, the RPC URL and passphrase filled in. Asking Scaffold means
 //! this tool never parses `scaffold.yml` (whose rules are Scaffold's to
-//! change) and never has to store a secret: RPC auth headers are read from
-//! Scaffold when they are needed, not kept in the database.
+//! change) and never has to store its RPC auth headers: they are read from
+//! Scaffold when they are needed, not kept in the database. (A key that is
+//! part of the RPC URL is stored with the URL.)
 
 use std::path::Path;
 use std::process::Command;
