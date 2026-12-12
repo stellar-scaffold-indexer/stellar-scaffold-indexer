@@ -1,0 +1,229 @@
+//! A small local HTTP API over the stored events.
+//!
+//! - `GET /health`
+//! - `GET /status[?contract=<name|id>]`
+//! - `GET /events?contract=<name|id>[&name=<declaration>][&after=<id>][&limit=<n>][&order=asc|desc][&all=true]`
+//!
+//! A contract given by name means its current deployment(s); `all=true`
+//! includes earlier deployments of that name.
+
+use serde_json::{Value, json};
+use tiny_http::{Header, Method, Request, Response, Server};
+
+use crate::db::{ContractRow, Db, EventQuery, StoredEvent};
+
+pub const MAX_LIMIT: u32 = 1000;
+pub const DEFAULT_LIMIT: u32 = 100;
+
+pub fn serve(server: Server, db: Db) {
+    for req in server.incoming_requests() {
+        let (status, body) = handle(&db, req.method(), req.url());
+        respond(req, status, body);
+    }
+}
+
+fn respond(req: Request, status: u16, body: Value) {
+    let headers = [
+        Header::from_bytes("Content-Type", "application/json").unwrap(),
+        Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap(),
+        Header::from_bytes("Access-Control-Allow-Methods", "GET, OPTIONS").unwrap(),
+    ];
+    let mut resp = Response::from_string(body.to_string()).with_status_code(status);
+    for h in headers {
+        resp.add_header(h);
+    }
+    let _ = req.respond(resp);
+}
+
+pub fn handle(db: &Db, method: &Method, url: &str) -> (u16, Value) {
+    if *method == Method::Options {
+        return (204, Value::Null);
+    }
+    if *method != Method::Get {
+        return (405, json!({ "error": "only GET is supported" }));
+    }
+    let (path, query) = url.split_once('?').unwrap_or((url, ""));
+    let q = parse_query(query);
+    let get = |k: &str| q.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
+    let result = match path.trim_end_matches('/') {
+        "" | "/health" => Ok(json!({ "ok": true })),
+        "/status" => status(db, get("contract")),
+        "/events" => events(db, &get),
+        _ => Err((404, format!("no route {path}"))),
+    };
+    match result {
+        Ok(v) => (200, v),
+        Err((code, msg)) => (code, json!({ "error": msg })),
+    }
+}
+
+type Res = Result<Value, (u16, String)>;
+
+fn select(db: &Db, contract: &str, all: bool) -> Result<Vec<ContractRow>, (u16, String)> {
+    let rows = db.contracts(false).map_err(|e| (500, e))?;
+    let by_id: Vec<ContractRow> = rows.iter().filter(|c| c.contract_id == contract).cloned().collect();
+    if !by_id.is_empty() {
+        return Ok(by_id);
+    }
+    let by_name: Vec<ContractRow> = rows.into_iter().filter(|c| c.name == contract && (all || c.active)).collect();
+    if by_name.is_empty() {
+        Err((404, format!("no tracked contract named or with id {contract:?}")))
+    } else {
+        Ok(by_name)
+    }
+}
+
+fn status(db: &Db, contract: Option<&str>) -> Res {
+    let rows = match contract {
+        Some(c) => select(db, c, true)?,
+        None => db.contracts(false).map_err(|e| (500, e))?,
+    };
+    let mut out = Vec::new();
+    for c in rows {
+        let gaps = db.gaps(&c.contract_id).map_err(|e| (500, e))?;
+        out.push(json!({
+            "name": c.name,
+            "contractId": c.contract_id,
+            "env": c.env,
+            "active": c.active,
+            "note": c.note,
+            "scannedThrough": c.scanned_through,
+            "eventCount": db.event_count(&c.contract_id).map_err(|e| (500, e))?,
+            "gaps": gaps.iter().map(|g| json!({
+                "fromLedger": g.from_ledger, "toLedger": g.to_ledger, "reason": g.reason, "detectedAt": g.detected_at,
+            })).collect::<Vec<_>>(),
+        }));
+    }
+    Ok(json!({ "contracts": out }))
+}
+
+fn events<'a>(db: &Db, get: &dyn Fn(&str) -> Option<&'a str>) -> Res {
+    let contract = get("contract").ok_or((400, "contract is required (a name or a contract id)".to_string()))?;
+    let rows = select(db, contract, get("all") == Some("true"))?;
+    let limit = match get("limit") {
+        Some(l) => l.parse::<u32>().map_err(|_| (400, format!("limit must be a number, got {l:?}")))?,
+        None => DEFAULT_LIMIT,
+    }
+    .clamp(1, MAX_LIMIT);
+    let descending = match get("order") {
+        None | Some("asc") => false,
+        Some("desc") => true,
+        Some(o) => return Err((400, format!("order must be asc or desc, got {o:?}"))),
+    };
+    let names: std::collections::HashMap<String, String> =
+        rows.iter().map(|c| (c.contract_id.clone(), c.name.clone())).collect();
+    let evs = db
+        .events(&EventQuery {
+            contract_ids: rows.iter().map(|c| c.contract_id.clone()).collect(),
+            name: get("name").map(str::to_string),
+            after: get("after").map(str::to_string),
+            descending,
+            limit,
+        })
+        .map_err(|e| (500, e))?;
+    let next = if evs.len() as u32 == limit { evs.last().map(|e| e.id.clone()) } else { None };
+    Ok(json!({
+        "events": evs.iter().map(|e| event_json(e, names.get(&e.contract_id).map(String::as_str).unwrap_or(""))).collect::<Vec<_>>(),
+        "next": next,
+    }))
+}
+
+fn event_json(e: &StoredEvent, contract_name: &str) -> Value {
+    json!({
+        "id": e.id,
+        "ledger": e.ledger,
+        "ledgerClosedAt": e.ledger_closed_at,
+        "txHash": e.tx_hash,
+        "contractId": e.contract_id,
+        "contractName": contract_name,
+        "successful": e.successful,
+        "name": e.name,
+        "fields": e.fields,
+        "topics": e.topics,
+        "data": e.data,
+    })
+}
+
+fn parse_query(q: &str) -> Vec<(String, String)> {
+    q.split('&')
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let (k, v) = p.split_once('=').unwrap_or((p, ""));
+            (decode(k), decode(v))
+        })
+        .collect()
+}
+
+fn decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => {
+                match u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("zz"), 16) {
+                    Ok(b) => {
+                        out.push(b);
+                        i += 2;
+                    }
+                    Err(_) => out.push(b'%'),
+                }
+            }
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::indexer::tests::{CID, FakeNode, track, transfer_event};
+    use crate::indexer::poll_contract;
+    use crate::rpc::Rpc;
+
+    fn db_with_events() -> Db {
+        let mut db = Db::memory();
+        track(&db, Some(100));
+        let node = FakeNode::new((0..5).map(|i| transfer_event(100 + i, 1, i as i64)).collect(), 50, 200);
+        poll_contract(&mut db, &node, node.health().unwrap(), CID, 1000, &mut |_| {}).unwrap();
+        db
+    }
+
+    #[test]
+    fn pages_through_events_by_name() {
+        let db = db_with_events();
+        let (code, v) = handle(&db, &Method::Get, "/events?contract=token&name=Transfer&limit=2");
+        assert_eq!(code, 200, "{v}");
+        assert_eq!(v["events"].as_array().unwrap().len(), 2);
+        assert_eq!(v["events"][0]["fields"]["amount"], "0");
+        assert_eq!(v["events"][0]["contractName"], "token");
+        let next = v["next"].as_str().unwrap().to_string();
+        let (_, v2) = handle(&db, &Method::Get, &format!("/events?contract={CID}&after={next}&limit=10"));
+        assert_eq!(v2["events"].as_array().unwrap().len(), 3);
+        assert_eq!(v2["next"], Value::Null);
+        let (_, d) = handle(&db, &Method::Get, "/events?contract=token&order=desc&limit=1");
+        assert_eq!(d["events"][0]["fields"]["amount"], "4");
+    }
+
+    #[test]
+    fn reports_status_and_errors() {
+        let db = db_with_events();
+        let (_, s) = handle(&db, &Method::Get, "/status");
+        assert_eq!(s["contracts"][0]["eventCount"], 5);
+        assert_eq!(s["contracts"][0]["scannedThrough"], 200);
+        assert_eq!(handle(&db, &Method::Get, "/events").0, 400);
+        assert_eq!(handle(&db, &Method::Get, "/events?contract=nope").0, 404);
+        assert_eq!(handle(&db, &Method::Get, "/events?contract=token&order=up").0, 400);
+        assert_eq!(handle(&db, &Method::Post, "/events").0, 405);
+    }
+
+    #[test]
+    fn decodes_query_strings() {
+        assert_eq!(decode("a%20b+c"), "a b c");
+        assert_eq!(decode("100%"), "100%");
+        assert_eq!(parse_query("x=1&y=%41"), vec![("x".into(), "1".into()), ("y".into(), "A".into())]);
+    }
+}
