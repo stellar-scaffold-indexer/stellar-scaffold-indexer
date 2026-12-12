@@ -1,0 +1,142 @@
+# stellar-scaffold-indexer
+
+A [Scaffold Stellar](https://github.com/stellar-scaffold/cli) extension that keeps your contracts' events in a local SQLite database and serves them to your frontend, with TypeScript types generated from each contract's own event declarations.
+
+It answers [stellar-scaffold/cli#164](https://github.com/stellar-scaffold/cli/issues/164), "Collaborate with indexing solution to implement as an extension".
+
+## Why
+
+Stellar RPC only keeps recent history (about 7 days on the public networks), and `getEvents` has no push channel. So every dapp that shows event history either polls from the browser (seeing only what happens while the tab is open) or writes its own poll loop with cursor bookkeeping. That loop has a silent failure mode, described in [js-stellar-sdk#1618](https://github.com/stellar/js-stellar-sdk/issues/1618): resume after downtime with a position older than the node's retention window, and events are missed with no signal.
+
+This extension does that job once, inside the Scaffold build:
+
+- **No setup per contract.** After each deploy, Scaffold hands the extension the contract id, its Wasm and the RPC URL. The extension starts tracking the contract and reads the event declarations from its spec.
+- **Durable.** Events and the scan position are saved together in one transaction, so a restart resumes exactly where it stopped: no duplicates, no misses.
+- **Gaps are reported, never silent.** Before every request the indexer checks the oldest ledger the node still holds. If its position is older, the skipped ledger range is stored as a gap, logged as a warning, and returned by `/status`. This also catches providers that answer an out-of-range request with an empty success instead of an error.
+- **Decoded with the contract's own spec.** Events are matched to the contract's `#[contractevent]` declarations using the same rules as `parseEvent` in js-stellar-sdk, and stored with their params by name. Events that match no declaration are kept raw, never dropped.
+- **Follows redeploys.** A fresh deploy replaces the previous deployment of the same contract; a network reset (restarted local quickstart, testnet reset) is detected and the stale contract is no longer polled.
+- **Typed frontend queries.** Each deploy writes `app-lib/indexer/<contract>.ts` with an interface per event and a small client for the local API.
+
+## Install
+
+```sh
+cargo install --git https://github.com/<owner>/stellar-scaffold-indexer
+```
+
+This puts `stellar-scaffold-indexer` on your `PATH`, where Scaffold finds it.
+
+## Use
+
+1. Register the extension in `scaffold.yml`:
+
+   ```yaml
+   extensions:
+     indexer:
+   ```
+
+   Projects still on `environments.toml` add `extensions = ["indexer"]` under the environment instead.
+
+2. Build or watch as usual. After each contract is deployed you will see:
+
+   ```
+   indexer: tracking guess_the_number (CDTB…X2QA) on testnet from ledger 1234567; 2 event declarations
+   indexer: wrote app-lib/indexer/guess_the_number.ts
+   ```
+
+3. Run the indexer next to `stellar scaffold watch` (for example in the same `concurrently` script as the dev server):
+
+   ```sh
+   stellar-scaffold-indexer serve
+   ```
+
+4. Query from the frontend:
+
+   ```ts
+   import { guessTheNumberEvents } from "../app-lib/indexer/guess_the_number";
+
+   const events = guessTheNumberEvents();
+   const { events: guesses, next } = await events.listByName("Guessed", { order: "desc", limit: 20 });
+   guesses[0].fields; // typed from the contract's event declaration
+
+   const [status] = await events.status();
+   if (status.gaps.length) console.warn("history is incomplete", status.gaps);
+   ```
+
+## Configuration
+
+All optional, under the extension's entry in `scaffold.yml`:
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `db_path` | `.scaffold-indexer/events.sqlite` | Database file, relative to the project root. Pass the same path to `serve --db` if you change it. |
+| `ts_out_dir` | `app-lib/indexer` (only if `app-lib/` exists) | Where the TypeScript modules are written. |
+| `port` | `8787` | The port written into the generated client. Pass the same port to `serve --port`. |
+
+Add `.scaffold-indexer/` to `.gitignore`.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `serve [--port 8787] [--interval 5]` | Poll every tracked contract and serve the HTTP API on `127.0.0.1`. |
+| `sync` | Poll once and exit. |
+| `status` | Tracked contracts, event counts, how far each is scanned, and gaps. |
+| `rescan <name-or-id> --from-ledger N` | Scan a contract again from ledger `N` (stored events are kept; duplicates are ignored). |
+| `manifest`, `post-deploy` | Called by Scaffold. |
+
+All accept `--project <dir>` and `--db <path>`.
+
+## HTTP API
+
+Localhost only, JSON, CORS open for local dev servers.
+
+- `GET /events?contract=<name or id>` with optional `name=<declaration>`, `after=<event id>`, `limit=<1-1000, default 100>`, `order=asc|desc`, `all=true` (include earlier deployments of that name). Returns `{ events, next }`; pass `next` as `after` for the next page.
+- `GET /status[?contract=<name or id>]` returns each deployment's progress, event count and gaps.
+- `GET /health`
+
+Each event:
+
+```json
+{
+  "id": "0005302318116790272-0000000001",
+  "ledger": 1234567,
+  "ledgerClosedAt": "2026-12-12T10:00:00Z",
+  "txHash": "…",
+  "contractId": "C…",
+  "contractName": "fungible_token",
+  "successful": true,
+  "name": "Transfer",
+  "fields": { "from": "G…", "to": "G…", "amount": "2500000" },
+  "topics": ["transfer", "G…", "G…"],
+  "data": "2500000"
+}
+```
+
+Integers wider than 32 bits are decimal strings, bytes are hex, addresses are strkeys.
+
+## How it decides where to start
+
+| Situation | Start |
+| --- | --- |
+| Fresh deploy | 720 ledgers (about an hour) before the hook ran, to keep events from the constructor and `after_deploy` calls. |
+| Contract already deployed when the extension was added | The oldest ledger the RPC node holds, so the retained history is backfilled. |
+| Upgrade, or an unchanged contract already tracked | Where it left off. |
+
+## Limits (v0.1)
+
+- History older than the RPC node's retention window cannot be fetched; the indexer records it as a gap instead of pretending it is complete. A provider with longer retention gives a longer backfill.
+- Contracts pinned by `id` in the Scaffold config never fire deploy hooks, so they are not tracked.
+- User-defined types inside events (structs, enums, unions) are decoded to plain JSON and typed as `unknown` in TypeScript.
+- One poll loop and a single-threaded HTTP server: sized for development and small apps.
+
+## Develop
+
+```sh
+cargo test
+```
+
+The tests run the poll loop against a fake RPC node that follows stellar-rpc's `getEvents` window and cursor rules, including the retention edge cases.
+
+## License
+
+Apache-2.0
