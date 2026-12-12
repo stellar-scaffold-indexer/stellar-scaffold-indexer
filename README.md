@@ -81,10 +81,26 @@ Add `.scaffold-indexer/` to `.gitignore`.
 | `serve [--port 8787] [--interval 5]` | Poll every tracked contract and serve the HTTP API on `127.0.0.1`. |
 | `sync` | Poll once and exit. |
 | `status` | Tracked contracts, event counts, how far each is scanned, and gaps. |
+| `track <contract-id> --name N [--network testnet] [--from-ledger L] [--wasm file]` | Start indexing a contract Scaffold fires no hook for (see below). |
 | `rescan <name-or-id> --from-ledger N` | Scan a contract again from ledger `N` (stored events are kept; duplicates are ignored). |
 | `manifest`, `post-deploy` | Called by Scaffold. |
 
 All accept `--project <dir>` and `--db <path>`.
+
+## Contracts Scaffold does not deploy
+
+Scaffold calls the extension only for contracts it deploys itself. A contract pinned by `id` in `scaffold.yml`, or one deployed before you added the extension, is tracked with one command:
+
+```sh
+stellar-scaffold-indexer track CB2PW…ASAY --name token --network testnet
+```
+
+The event declarations are read from the contract's code on the RPC node, the same TypeScript client is written to `app-lib/indexer`, and `serve` or `sync` indexes it from the oldest ledger the node holds (or from `--from-ledger`). Notes:
+
+- `testnet` and `local` have default RPC URLs. `mainnet` and `futurenet` need `--rpc-url` (a provider of your choice); any other network name needs `--rpc-url` and `--passphrase`. `--env` sets the label stored for the contract if it should differ from `--network`.
+- If the node no longer holds the contract's code, pass the Wasm yourself with `--wasm path/to/contract.wasm`.
+- A Stellar Asset Contract has no spec: it is tracked, and its events are stored undecoded (raw topics and data stay queryable).
+- Running `track` again for the same id updates its name and network and keeps its progress, unless you pass `--from-ledger`.
 
 ## HTTP API
 
@@ -125,7 +141,7 @@ Integers wider than 32 bits are decimal strings, bytes are hex, addresses are st
 ## Limits (v0.1)
 
 - History older than the RPC node's retention window cannot be fetched; the indexer records it as a gap instead of pretending it is complete. A provider with longer retention gives a longer backfill.
-- Contracts pinned by `id` in the Scaffold config never fire deploy hooks, so they are not tracked.
+- Scaffold fires no hook for contracts pinned by `id`, so they are not tracked automatically: register each one with `track`. The extension does not read `scaffold.yml` to find them.
 - User-defined types inside events (structs, enums, unions) are decoded to plain JSON and typed as `unknown` in TypeScript.
 - One poll loop and a single-threaded HTTP server: sized for development and small apps.
 

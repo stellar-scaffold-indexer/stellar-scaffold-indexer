@@ -10,6 +10,7 @@ mod rpc;
 mod scval;
 mod server;
 mod spec;
+mod track;
 mod tsgen;
 
 use std::collections::HashMap;
@@ -75,6 +76,37 @@ enum Command {
         #[command(flatten)]
         loc: Location,
     },
+    /// Start indexing a contract Scaffold fires no deploy hook for: one pinned
+    /// by `id` in scaffold.yml, or deployed before the extension was added.
+    Track {
+        #[command(flatten)]
+        loc: Location,
+        /// The contract id (C…).
+        contract_id: String,
+        /// Name to index it under; it names the TypeScript module and the `contract=` query.
+        #[arg(long)]
+        name: String,
+        /// Network: testnet and local have default RPC URLs; mainnet and
+        /// futurenet need --rpc-url; any other name needs --rpc-url and --passphrase.
+        #[arg(long, default_value = "testnet")]
+        network: String,
+        /// Stored as the contract's network label (defaults to --network). `?env=` selects by it.
+        #[arg(long)]
+        env: Option<String>,
+        #[arg(long)]
+        rpc_url: Option<String>,
+        #[arg(long)]
+        passphrase: Option<String>,
+        /// First ledger to index; without it, the oldest ledger the node holds.
+        #[arg(long)]
+        from_ledger: Option<u32>,
+        /// Read the event declarations from this Wasm file instead of the node.
+        #[arg(long)]
+        wasm: Option<PathBuf>,
+        /// Port `serve` listens on, baked into the generated TypeScript client.
+        #[arg(long, default_value_t = hooks::DEFAULT_PORT)]
+        port: u16,
+    },
     /// Index a contract again from a given ledger (events already stored are kept).
     Rescan {
         #[command(flatten)]
@@ -128,6 +160,27 @@ fn run(cli: Cli) -> Result<(), String> {
             }
         }
         Command::Status { loc } => print_status(&Db::open(&loc.db_path())?)?,
+        Command::Track { loc, contract_id, name, network, env, rpc_url, passphrase, from_ledger, wasm, port } => {
+            let (rpc_url, network_passphrase) =
+                track::resolve_network(&network, rpc_url.as_deref(), passphrase.as_deref())?;
+            let wasm = match wasm {
+                Some(p) => Some(std::fs::read(&p).map_err(|e| format!("read {}: {e}", p.display()))?),
+                None => None,
+            };
+            let db = Db::open(&loc.db_path())?;
+            let rpc = HttpRpc::new(&rpc_url);
+            let target = track::Target {
+                contract_id,
+                name,
+                env: env.unwrap_or(network),
+                rpc_url,
+                network_passphrase,
+            };
+            let options = track::Options { from_ledger, wasm, project_root: loc.project.clone(), port: Some(port) };
+            for line in track::track(&db, &rpc, &target, &options)? {
+                println!("{line}");
+            }
+        }
         Command::Rescan { loc, contract, from_ledger } => {
             let db = Db::open(&loc.db_path())?;
             let rows: Vec<_> = db
