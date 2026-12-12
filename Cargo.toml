@@ -1,6 +1,6 @@
 [package]
 name = "stellar-scaffold-indexer"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Scaffold Stellar extension that indexes your contracts' events into SQLite and serves them, with typed TypeScript queries"
