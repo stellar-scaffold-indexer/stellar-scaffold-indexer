@@ -72,6 +72,11 @@ enum Command {
         /// Seconds between polls.
         #[arg(long, default_value_t = 5)]
         interval: u64,
+        /// Let a page from this origin read the API, for example
+        /// `http://192.168.1.20:5173`. Pages on localhost and 127.0.0.1 are
+        /// always allowed. Repeat the option for several origins.
+        #[arg(long = "allow-origin", value_name = "ORIGIN")]
+        allow_origin: Vec<String>,
         /// First track the contracts pinned by id in scaffold.yml (as
         /// `track --from-scaffold` does), so a dev script can start everything in one line.
         #[arg(long)]
@@ -312,6 +317,7 @@ fn run(cli: Cli) -> Result<(), String> {
             loc,
             port,
             interval,
+            allow_origin,
             from_scaffold,
             network,
         } => {
@@ -334,7 +340,7 @@ fn run(cli: Cli) -> Result<(), String> {
                     "indexer: no contracts tracked yet. Add `indexer:` under `extensions:` in scaffold.yml and run `stellar scaffold build`."
                 );
             }
-            std::thread::spawn(move || server::serve(server, http_db));
+            std::thread::spawn(move || server::serve(server, http_db, allow_origin));
             let mut reporter = Reporter {
                 retrying: true,
                 ..Default::default()

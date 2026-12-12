@@ -17,22 +17,163 @@ use crate::db::{ContractRow, Db, EventQuery, StoredEvent};
 pub const MAX_LIMIT: u32 = 1000;
 pub const DEFAULT_LIMIT: u32 = 100;
 
-pub fn serve(server: Server, db: Db) {
-    for req in server.incoming_requests() {
-        let (status, body) = handle(&db, req.method(), req.url());
-        respond(req, status, body);
+/// Who may talk to the API.
+///
+/// The server listens on 127.0.0.1 only, but a web page in the user's own
+/// browser can still send requests there, and (with a permissive CORS header)
+/// read the answers. Two checks stop that:
+///
+/// - **Host**: the request must be addressed to `localhost`, `127.0.0.1` or
+///   `[::1]` on this server's port. A DNS-rebinding page reaches the server
+///   under its own domain name, so its `Host` is something else and is
+///   refused. (CORS cannot help there: after rebinding the page is
+///   same-origin.)
+/// - **Origin**: if the browser names the page's origin, it must be a page on
+///   this machine (`localhost`, `127.0.0.1`, `[::1]`, `*.localhost`, any
+///   port) or one given with `--allow-origin`. Only then is it echoed in
+///   `Access-Control-Allow-Origin`, so no other site can read a response.
+///
+/// Requests with no `Origin` (curl, scripts, a Node client) are fine: only
+/// browsers send one, and the Host check already covers them.
+pub struct Policy {
+    port: u16,
+    extra_origins: Vec<String>,
+}
+
+/// What to do with a request.
+#[derive(Debug, PartialEq)]
+pub enum Gate {
+    /// Answer it. `allow_origin` is what to put in `Access-Control-Allow-Origin`.
+    Allow { allow_origin: Option<String> },
+    /// Refuse with 403 and this explanation.
+    Deny(String),
+}
+
+impl Policy {
+    pub fn new(port: u16, extra_origins: &[String]) -> Self {
+        Policy {
+            port,
+            extra_origins: extra_origins.iter().map(|o| normal_origin(o)).collect(),
+        }
+    }
+
+    pub fn gate(&self, host: Option<&str>, origin: Option<&str>) -> Gate {
+        if let Some(h) = host {
+            let (name, port) = split_host_port(h.trim());
+            let right_port = port.and_then(|p| p.parse::<u16>().ok()) == Some(self.port);
+            if !(is_loopback_name(name) && right_port) {
+                return Gate::Deny(format!(
+                    "this API only answers requests addressed to localhost or 127.0.0.1 on port {}",
+                    self.port
+                ));
+            }
+        }
+        match origin.map(str::trim) {
+            None => Gate::Allow { allow_origin: None },
+            Some(o) if self.origin_allowed(o) => Gate::Allow {
+                allow_origin: Some(o.to_string()),
+            },
+            Some(o) => Gate::Deny(format!(
+                "the origin {o:?} may not read this API. If it is your frontend, start `serve` with --allow-origin {o}"
+            )),
+        }
+    }
+
+    fn origin_allowed(&self, origin: &str) -> bool {
+        if self.extra_origins.contains(&normal_origin(origin)) {
+            return true;
+        }
+        let Some((scheme, rest)) = origin.split_once("://") else {
+            return false; // includes the literal "null" of sandboxed pages and file://
+        };
+        if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")) {
+            return false;
+        }
+        // An origin is scheme://host[:port]: anything more is not an origin.
+        if rest.contains(['/', '?', '#', '@']) {
+            return false;
+        }
+        let (name, port) = split_host_port(rest);
+        let name = name.to_ascii_lowercase();
+        port.is_none_or(|p| p.parse::<u16>().is_ok())
+            && (is_loopback_name(&name) || name.ends_with(".localhost"))
     }
 }
 
-fn respond(req: Request, status: u16, body: Value) {
-    let headers = [
-        Header::from_bytes("Content-Type", "application/json").unwrap(),
-        Header::from_bytes("Access-Control-Allow-Origin", "*").unwrap(),
-        Header::from_bytes("Access-Control-Allow-Methods", "GET, OPTIONS").unwrap(),
-    ];
+fn normal_origin(o: &str) -> String {
+    o.trim().trim_end_matches('/').to_ascii_lowercase()
+}
+
+fn is_loopback_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == "localhost" || n == "127.0.0.1" || n == "[::1]"
+}
+
+/// `host:port` -> (`host`, Some(`port`)); an IPv6 literal keeps its brackets.
+fn split_host_port(h: &str) -> (&str, Option<&str>) {
+    if h.starts_with('[') {
+        return match h.find(']') {
+            Some(end) => (&h[..=end], h[end + 1..].strip_prefix(':')),
+            None => (h, None),
+        };
+    }
+    match h.rsplit_once(':') {
+        Some((name, port)) if port.chars().all(|c| c.is_ascii_digit()) => (name, Some(port)),
+        _ => (h, None),
+    }
+}
+
+fn header_value<'a>(req: &'a Request, name: &str) -> Option<&'a str> {
+    req.headers()
+        .iter()
+        .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
+        .map(|h| h.value.as_str())
+}
+
+pub fn serve(server: Server, db: Db, extra_origins: Vec<String>) {
+    let port = server
+        .server_addr()
+        .to_ip()
+        .map(|a| a.port())
+        .unwrap_or_default();
+    let policy = Policy::new(port, &extra_origins);
+    for req in server.incoming_requests() {
+        let gate = policy.gate(header_value(&req, "Host"), header_value(&req, "Origin"));
+        let private_network =
+            header_value(&req, "Access-Control-Request-Private-Network").is_some();
+        match gate {
+            Gate::Deny(why) => respond(req, 403, json!({ "error": why }), None, false),
+            Gate::Allow { allow_origin } => {
+                let (status, body) = handle(&db, req.method(), req.url());
+                respond(req, status, body, allow_origin, private_network);
+            }
+        }
+    }
+}
+
+fn respond(
+    req: Request,
+    status: u16,
+    body: Value,
+    allow_origin: Option<String>,
+    private_network: bool,
+) {
     let mut resp = Response::from_string(body.to_string()).with_status_code(status);
-    for h in headers {
-        resp.add_header(h);
+    let mut add = |name: &str, value: &str| {
+        if let Ok(h) = Header::from_bytes(name, value) {
+            resp.add_header(h);
+        }
+    };
+    add("Content-Type", "application/json");
+    // The answer depends on who asks, so caches must not share it.
+    add("Vary", "Origin");
+    if let Some(origin) = allow_origin {
+        add("Access-Control-Allow-Origin", &origin);
+        add("Access-Control-Allow-Methods", "GET, OPTIONS");
+        if private_network {
+            // Chrome asks before a public page may reach a private address.
+            add("Access-Control-Allow-Private-Network", "true");
+        }
     }
     let _ = req.respond(resp);
 }
@@ -417,5 +558,223 @@ mod tests {
             parse_query("x=1&y=%41"),
             vec![("x".into(), "1".into()), ("y".into(), "A".into())]
         );
+    }
+
+    // ---- who may talk to the API
+
+    fn allowed(origin: &str) -> Gate {
+        Policy::new(8787, &[]).gate(Some("127.0.0.1:8787"), Some(origin))
+    }
+
+    fn echoed(origin: &str) -> Gate {
+        Gate::Allow {
+            allow_origin: Some(origin.to_string()),
+        }
+    }
+
+    #[test]
+    fn pages_on_this_machine_may_read_the_api_and_get_their_own_origin_echoed() {
+        for o in [
+            "http://localhost:5173",
+            "http://localhost:3000",
+            "http://127.0.0.1:5173",
+            "https://localhost:8443",
+            "http://[::1]:5173",
+            "http://app.localhost:5173",
+            "http://LOCALHOST:5173",
+            "http://localhost",
+        ] {
+            assert_eq!(allowed(o), echoed(o), "{o}");
+        }
+    }
+
+    #[test]
+    fn other_sites_and_odd_origins_are_refused() {
+        for o in [
+            "https://evil.example",
+            "http://evil.example:8787",
+            "http://localhost.evil.example",
+            "http://127.0.0.1.evil.example",
+            "https://evil.example/localhost",
+            "http://localhost@evil.example",
+            "http://localhost:5173/path",
+            "http://localhost:notaport",
+            "null",
+            "file://",
+            "ftp://localhost",
+            "http://192.168.1.20:5173",
+            "http://0.0.0.0:5173",
+            "",
+        ] {
+            assert!(
+                matches!(allowed(o), Gate::Deny(_)),
+                "{o:?} should be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn a_request_without_an_origin_is_fine_and_gets_no_cors_header() {
+        let p = Policy::new(8787, &[]);
+        assert_eq!(
+            p.gate(Some("localhost:8787"), None),
+            Gate::Allow { allow_origin: None }
+        );
+        // HTTP/1.0 clients may send no Host at all; browsers always do.
+        assert_eq!(p.gate(None, None), Gate::Allow { allow_origin: None });
+    }
+
+    #[test]
+    fn a_request_addressed_to_another_name_is_refused_even_from_a_local_origin() {
+        let p = Policy::new(8787, &[]);
+        for host in [
+            "rebind.evil.example:8787",
+            "evil.example",
+            "localhost.evil.example:8787",
+            "127.0.0.1:9999",
+            "localhost",
+            "localhost:",
+            "192.168.1.20:8787",
+            "[::1]x:8787",
+        ] {
+            assert!(
+                matches!(
+                    p.gate(Some(host), Some("http://localhost:5173")),
+                    Gate::Deny(_)
+                ),
+                "Host {host:?} should be refused"
+            );
+            assert!(
+                matches!(p.gate(Some(host), None), Gate::Deny(_)),
+                "{host:?}"
+            );
+        }
+        for host in [
+            "localhost:8787",
+            "127.0.0.1:8787",
+            "[::1]:8787",
+            "LocalHost:8787",
+        ] {
+            assert!(
+                matches!(p.gate(Some(host), None), Gate::Allow { .. }),
+                "{host}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_origin_can_be_allowed_explicitly_and_only_that_one() {
+        let p = Policy::new(
+            8787,
+            &["http://192.168.1.20:5173/".to_string(), "null".to_string()],
+        );
+        let host = Some("127.0.0.1:8787");
+        assert_eq!(
+            p.gate(host, Some("http://192.168.1.20:5173")),
+            echoed("http://192.168.1.20:5173")
+        );
+        assert_eq!(p.gate(host, Some("null")), echoed("null"));
+        assert!(matches!(
+            p.gate(host, Some("http://192.168.1.21:5173")),
+            Gate::Deny(_)
+        ));
+        // The explicit list does not weaken the Host check.
+        assert!(matches!(
+            p.gate(Some("evil.example:8787"), Some("http://192.168.1.20:5173")),
+            Gate::Deny(_)
+        ));
+    }
+
+    /// What really goes over the wire, from a real listening server.
+    #[test]
+    fn the_running_server_enforces_the_policy_on_the_wire() {
+        use std::io::{Read, Write};
+        let server = Server::http(("127.0.0.1", 0)).unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let db = Db::memory();
+        std::thread::spawn(move || serve(server, db, vec!["http://192.168.1.20:5173".into()]));
+
+        let request = |lines: &[&str]| -> String {
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+            s.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut req = lines.join("\r\n");
+            req.push_str("\r\nConnection: close\r\n\r\n");
+            s.write_all(req.as_bytes()).unwrap();
+            let mut out = String::new();
+            let _ = s.read_to_string(&mut out);
+            out
+        };
+        let host = format!("Host: 127.0.0.1:{port}");
+        let get = "GET /health HTTP/1.1";
+        let acao = "access-control-allow-origin";
+        let lower = |s: String| s.to_ascii_lowercase();
+
+        // A local page: allowed, and its own origin is echoed, never `*`.
+        let ok = lower(request(&[get, &host, "Origin: http://localhost:5173"]));
+        assert!(ok.starts_with("http/1.1 200"), "{ok}");
+        assert!(
+            ok.contains(&format!("{acao}: http://localhost:5173")),
+            "{ok}"
+        );
+        assert!(!ok.contains(&format!("{acao}: *")), "{ok}");
+        assert!(ok.contains("vary: origin"), "{ok}");
+
+        // Any other website: refused, and no header that would let it read the answer.
+        let evil = lower(request(&[get, &host, "Origin: https://evil.example"]));
+        assert!(evil.starts_with("http/1.1 403"), "{evil}");
+        assert!(!evil.contains(acao), "{evil}");
+        assert!(evil.contains("--allow-origin"), "{evil}");
+
+        // A page that rebound its own domain to 127.0.0.1: Host gives it away.
+        let rebind = lower(request(&[
+            get,
+            &format!("Host: rebind.evil.example:{port}"),
+            "Origin: http://rebind.evil.example:5173",
+        ]));
+        assert!(rebind.starts_with("http/1.1 403"), "{rebind}");
+        assert!(!rebind.contains(acao), "{rebind}");
+        let rebind_no_origin = lower(request(&[
+            get,
+            &format!("Host: rebind.evil.example:{port}"),
+        ]));
+        assert!(
+            rebind_no_origin.starts_with("http/1.1 403"),
+            "{rebind_no_origin}"
+        );
+
+        // curl, scripts and the Node client send no Origin: fine, and no CORS header.
+        let plain = lower(request(&[get, &host]));
+        assert!(plain.starts_with("http/1.1 200"), "{plain}");
+        assert!(!plain.contains(acao), "{plain}");
+
+        // An explicitly allowed origin.
+        let lan = lower(request(&[get, &host, "Origin: http://192.168.1.20:5173"]));
+        assert!(
+            lan.contains(&format!("{acao}: http://192.168.1.20:5173")),
+            "{lan}"
+        );
+
+        // Preflight from an allowed page; Chrome's private-network question is answered.
+        let pre = lower(request(&[
+            "OPTIONS /events HTTP/1.1",
+            &host,
+            "Origin: http://localhost:5173",
+            "Access-Control-Request-Method: GET",
+            "Access-Control-Request-Private-Network: true",
+        ]));
+        assert!(pre.starts_with("http/1.1 204"), "{pre}");
+        assert!(
+            pre.contains("access-control-allow-private-network: true"),
+            "{pre}"
+        );
+        // ...and from a foreign page.
+        let pre_evil = lower(request(&[
+            "OPTIONS /events HTTP/1.1",
+            &host,
+            "Origin: https://evil.example",
+            "Access-Control-Request-Method: GET",
+        ]));
+        assert!(pre_evil.starts_with("http/1.1 403"), "{pre_evil}");
     }
 }
