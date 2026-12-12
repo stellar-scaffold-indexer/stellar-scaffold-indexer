@@ -155,13 +155,18 @@ Integers wider than 32 bits are decimal strings, bytes are hex, addresses are st
 
 ## Alternatives
 
-[SoroTrail](https://github.com/sorotrail/SoroTrail) is a more mature, general-purpose Soroban indexer (a Go service with Postgres, SQLite and ClickHouse backends, Docker images, RPC failover and rate limiting, per its README when this was written). If you need a production or hosted indexer, or a database other than SQLite, use it. This project does not try to compete with that: it is for the case where you build with Scaffold and want events in your dev loop with no per-contract setup, history that survives restarts, and a TypeScript client generated from your contract's own spec. As far as I could find it has no Scaffold integration and no TypeScript client generator, but check its current state yourself.
+[SoroTrail](https://github.com/sorotrail/SoroTrail) is a more mature, general-purpose Soroban indexer: a Go service with Postgres, SQLite and ClickHouse backends, Docker images, multi-provider RPC failover, rate limiting, API keys, configurable CORS, an OpenAPI 3.1 spec, and a `replay` command that re-decodes old events because it stores the raw XDR next to the decoded JSON. Other projects build an explorer UI and alerting on top of it. If you need a production or hosted indexer, a database other than SQLite, alerting, or to re-decode history, use it. This project does not try to compete with that.
+
+What this project is for: building with Scaffold and wanting events in your dev loop with no per-contract setup. The extension hooks into `stellar scaffold build`/`watch`, reads each deployed contract's event declarations from its own spec, tracks it from its deploy ledger, and writes a TypeScript client typed per contract (structs, enums, unions). Its API only answers localhost pages. The trade-offs are the ones in [Limits](#limits): one SQLite file, one poll loop, and stored events are not re-decoded by newer versions.
+
+Both projects were compared from their public documentation as of 2026-12-12; SoroTrail was not run here. Its README does not mention Scaffold, and its OpenAPI spec was not checked for per-contract event types. Check its current state yourself.
 
 ## Limits
 
 - History older than the RPC node's retention window cannot be fetched; the indexer records it as a gap instead of pretending it is complete. A provider with longer retention gives a longer backfill.
 - Scaffold fires no hook for contracts pinned by `id`, so they are not tracked automatically: register each one with `track`. The extension does not read `scaffold.yml` to find them.
 - User-defined types inside events are written into the TypeScript client when the contract's spec defines them: structs become interfaces (tuple structs, arrays), enums a union of their numbers, unions `["Case", ...values]` tuples. A type the spec does not define stays `unknown`.
+- Events are stored as decoded when they were indexed. A newer version does not re-decode them; to get a new decoding, delete `.scaffold-indexer/` and index again (only possible for history the node still holds).
 - One poll loop and a single-threaded HTTP server: sized for development and small apps.
 
 ## Develop
