@@ -343,12 +343,15 @@ impl<'a> Types<'a> {
                 continue;
             };
             let name = &self.names[&spec_name];
+            let doc_text = |d: &stellar_xdr::StringM<1024>| -> String {
+                d.to_utf8_string_lossy().trim().replace("*/", "*\\/")
+            };
             let doc = |d: &stellar_xdr::StringM<1024>| -> String {
-                let d = d.to_utf8_string_lossy();
-                if d.trim().is_empty() {
+                let t = doc_text(d);
+                if t.is_empty() {
                     String::new()
                 } else {
-                    format!("/** {} */\n", d.trim().replace("*/", "*\\/"))
+                    format!("/** {t} */\n")
                 }
             };
             match def {
@@ -379,22 +382,25 @@ impl<'a> Types<'a> {
                     }
                 }
                 ScSpecEntry::UdtEnumV0(e) => {
-                    out.push_str(&doc(&e.doc));
                     let cases: Vec<String> = e
                         .cases
                         .iter()
                         .map(|c| format!("{} = {}", c.name.to_utf8_string_lossy(), c.value))
                         .collect();
-                    out.push_str(&number_union(name, &cases, e.cases.iter().map(|c| c.value)));
+                    out.push_str(&number_union(
+                        name,
+                        &doc_text(&e.doc),
+                        &cases,
+                        e.cases.iter().map(|c| c.value),
+                    ));
                 }
                 ScSpecEntry::UdtErrorEnumV0(e) => {
-                    out.push_str(&doc(&e.doc));
                     let cases: Vec<String> = e
                         .cases
                         .iter()
                         .map(|c| format!("{} = {}", c.name.to_utf8_string_lossy(), c.value))
                         .collect();
-                    out.push_str(&number_union(name, &cases, e.cases.iter().map(|c| c.value)));
+                    out.push_str(&error_enum(name, &doc_text(&e.doc), &cases));
                 }
                 ScSpecEntry::UdtUnionV0(u) => {
                     out.push_str(&doc(&u.doc));
@@ -436,7 +442,12 @@ impl<'a> Types<'a> {
 }
 
 /// `export type Name = 0 | 1 | 2;`, with the case names in a comment.
-fn number_union(name: &str, cases: &[String], values: impl Iterator<Item = u32>) -> String {
+fn number_union(
+    name: &str,
+    doc: &str,
+    cases: &[String],
+    values: impl Iterator<Item = u32>,
+) -> String {
     let values: Vec<String> = values.map(|v| v.to_string()).collect();
     let list = if values.is_empty() {
         "never".to_string()
@@ -444,9 +455,29 @@ fn number_union(name: &str, cases: &[String], values: impl Iterator<Item = u32>)
         values.join(" | ")
     };
     format!(
-        "/** Cases: {}. */\nexport type {name} = {list};\n\n",
+        "/** {}Cases: {}. */\nexport type {name} = {list};\n\n",
+        doc_prefix(doc),
         cases.join(", ")
     )
+}
+
+/// An error enum is not a number in an event: the contract's error arrives
+/// as an error value, `{ error: "Contract(2)", code: 2 }`, and the code is
+/// what the enum's cases are keyed by.
+fn error_enum(name: &str, doc: &str, cases: &[String]) -> String {
+    format!(
+        "/** {}Cases by `code`: {}. */\nexport type {name} = {{ error: string; code?: number }};\n\n",
+        doc_prefix(doc),
+        cases.join(", ")
+    )
+}
+
+fn doc_prefix(doc: &str) -> String {
+    if doc.is_empty() {
+        String::new()
+    } else {
+        format!("{doc} ")
+    }
 }
 
 fn type_label(t: &ScSpecTypeDef) -> String {
@@ -619,6 +650,62 @@ mod tests {
             })
         }
 
+        fn error_enum_def(name: &str, cases: &[(&str, u32)]) -> ScSpecEntry {
+            use stellar_xdr::{ScSpecUdtErrorEnumCaseV0, ScSpecUdtErrorEnumV0};
+            ScSpecEntry::UdtErrorEnumV0(ScSpecUdtErrorEnumV0 {
+                doc: "An error enum.".try_into().unwrap(),
+                lib: "".try_into().unwrap(),
+                name: name.try_into().unwrap(),
+                cases: cases
+                    .iter()
+                    .map(|(n, v)| ScSpecUdtErrorEnumCaseV0 {
+                        doc: "".try_into().unwrap(),
+                        name: (*n).try_into().unwrap(),
+                        value: *v,
+                    })
+                    .collect::<Vec<_>>()
+                    .try_into()
+                    .unwrap(),
+            })
+        }
+
+        /// What `Failure` really looks like in a stored event: seen on testnet,
+        /// where an event field of a `#[contracterror]` type arrived as an
+        /// error value, not as the enum's number.
+        #[test]
+        fn an_error_enum_is_typed_as_the_error_value_events_really_carry() {
+            let ev = decl(
+                "Failed",
+                &["failed"],
+                vec![param("why", udt("Failure"), false)],
+                ScSpecEventDataFormat::SingleValue,
+            );
+            let spec = [error_enum_def(
+                "Failure",
+                &[("NotAllowed", 1), ("TooLarge", 2)],
+            )];
+            let m = contract_module("settings", std::slice::from_ref(&ev), &spec);
+            assert!(
+                m.contains("export type Failure = { error: string; code?: number };"),
+                "{m}"
+            );
+            assert!(
+                m.contains("An error enum. Cases by `code`: NotAllowed = 1, TooLarge = 2."),
+                "{m}"
+            );
+            // ...and the decoder produces exactly that shape.
+            let d = crate::decode::decode(
+                &[ev],
+                &[sym("failed")],
+                &ScVal::Error(stellar_xdr::ScError::Contract(2)),
+            )
+            .expect("decodes");
+            assert_eq!(
+                d.fields["why"],
+                serde_json::json!({ "error": "Contract(2)", "code": 2 })
+            );
+        }
+
         fn spec() -> Vec<ScSpecEntry> {
             vec![
                 struct_def(
@@ -674,6 +761,8 @@ mod tests {
             assert!(m.contains("  mode: Mode;"), "{m}");
             assert!(m.contains("export type Mode = 0 | 2;"), "{m}");
             assert!(m.contains("Cases: Open = 0, Closed = 2."), "{m}");
+            // The doc comment and the cases share one comment, not two stacked ones.
+            assert!(!m.contains("*/\n/** Cases"), "{m}");
             assert!(m.contains("export type Pair = [number, string];"), "{m}");
             assert!(
                 m.contains("export type Action =\n  | [\"Burn\"]\n  | [\"Move\", string, number];"),

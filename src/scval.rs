@@ -8,14 +8,14 @@
 use num_bigint::{BigInt, BigUint};
 use serde_json::{Map, Value, json};
 use stellar_xdr::{
-    Int128Parts, Int256Parts, ScMap, ScSpecTypeDef, ScVal, UInt128Parts, UInt256Parts,
+    Int128Parts, Int256Parts, ScError, ScMap, ScSpecTypeDef, ScVal, UInt128Parts, UInt256Parts,
 };
 
 pub fn to_json(v: &ScVal) -> Value {
     match v {
         ScVal::Bool(b) => Value::Bool(*b),
         ScVal::Void => Value::Null,
-        ScVal::Error(e) => json!({ "error": format!("{e:?}") }),
+        ScVal::Error(e) => error_json(e),
         ScVal::U32(n) => json!(n),
         ScVal::I32(n) => json!(n),
         ScVal::U64(n) => Value::String(n.to_string()),
@@ -42,6 +42,15 @@ pub fn to_json(v: &ScVal) -> Value {
         }
         ScVal::LedgerKeyNonce(_) => json!({ "unsupported": "ledger_key_nonce" }),
         ScVal::ExecutableTag(s) => json!({ "executable_tag": s.0.to_utf8_string_lossy() }),
+    }
+}
+
+/// An error value. A contract's own error (`#[contracterror]`) also gets its
+/// numeric `code`, which is what the contract's error enum is keyed by.
+fn error_json(e: &ScError) -> Value {
+    match e {
+        ScError::Contract(code) => json!({ "error": format!("{e:?}"), "code": code }),
+        _ => json!({ "error": format!("{e:?}") }),
     }
 }
 
