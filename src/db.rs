@@ -4,10 +4,13 @@
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::Value;
 
-const SCHEMA: &str = r#"
+/// The first schema. Written with `IF NOT EXISTS` so that a database made
+/// before schema versions existed (version 0, tables already present) passes
+/// through it unchanged and is then recorded as version 1.
+const SCHEMA_V1: &str = r#"
 CREATE TABLE IF NOT EXISTS contracts (
     contract_id        TEXT PRIMARY KEY,
     name               TEXT NOT NULL,
@@ -48,6 +51,39 @@ CREATE TABLE IF NOT EXISTS gaps (
     reason      TEXT NOT NULL
 );
 "#;
+
+type Migration = fn(&Connection) -> rusqlite::Result<()>;
+
+/// Schema changes in order. Entry `i` upgrades a database from version `i` to
+/// `i + 1`, and the version is stored in SQLite's `user_version`. Never edit
+/// or reorder an existing entry: databases in the wild have already passed it.
+const MIGRATIONS: &[Migration] = &[|c| c.execute_batch(SCHEMA_V1)];
+
+/// Brings a database up to the newest schema. Each step runs in its own
+/// immediate transaction and re-reads the version inside it, so the Scaffold
+/// hook and `serve` opening the same old file at once cannot both apply it.
+fn migrate(conn: &mut Connection) -> R<()> {
+    let version = |c: &Connection| -> R<usize> {
+        c.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0)).map(|v| v as usize).map_err(e)
+    };
+    let found = version(conn)?;
+    if found > MIGRATIONS.len() {
+        return Err(format!(
+            "this database was written by a newer stellar-scaffold-indexer (schema version {found}; this one understands up to {}). Upgrade the extension.",
+            MIGRATIONS.len()
+        ));
+    }
+    for (i, step) in MIGRATIONS.iter().enumerate() {
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(e)?;
+        if version(&tx)? > i {
+            continue;
+        }
+        step(&tx).map_err(e)?;
+        tx.pragma_update(None, "user_version", (i + 1) as i64).map_err(e)?;
+        tx.commit().map_err(e)?;
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContractRow {
@@ -124,17 +160,17 @@ impl Db {
         {
             std::fs::create_dir_all(dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
         }
-        let conn = Connection::open(path).map_err(e)?;
+        let mut conn = Connection::open(path).map_err(e)?;
         conn.busy_timeout(Duration::from_secs(10)).map_err(e)?;
         conn.pragma_update(None, "journal_mode", "WAL").map_err(e)?;
-        conn.execute_batch(SCHEMA).map_err(e)?;
+        migrate(&mut conn)?;
         Ok(Db { conn })
     }
 
     #[cfg(test)]
     pub fn memory() -> Db {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(SCHEMA).unwrap();
+        let mut conn = Connection::open_in_memory().unwrap();
+        migrate(&mut conn).unwrap();
         Db { conn }
     }
 
@@ -388,5 +424,61 @@ impl Db {
         .map_err(e)?
         .collect::<Result<_, _>>()
         .map_err(e)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ssi-db-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("events.sqlite")
+    }
+
+    fn user_version(path: &Path) -> i64 {
+        Connection::open(path).unwrap().pragma_query_value(None, "user_version", |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_database_from_before_schema_versions_keeps_its_data() {
+        let path = temp_db("legacy");
+        // What v0.1 wrote: the tables, no schema version.
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(SCHEMA_V1).unwrap();
+            c.execute(
+                "INSERT INTO contracts (contract_id, name, env, rpc_url, network_passphrase, active, registered_at, updated_at) \
+                 VALUES ('CAAA', 'token', 'testnet', 'https://rpc', 'pass', 1, 1, 1)",
+                [],
+            )
+            .unwrap();
+            assert_eq!(user_version(&path), 0);
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.contract("CAAA").unwrap().unwrap().name, "token");
+        assert_eq!(user_version(&path), MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn opening_twice_changes_nothing() {
+        let path = temp_db("twice");
+        drop(Db::open(&path).unwrap());
+        let before = user_version(&path);
+        drop(Db::open(&path).unwrap());
+        assert_eq!(user_version(&path), before);
+        assert_eq!(before, MIGRATIONS.len() as i64);
+    }
+
+    #[test]
+    fn a_database_from_a_newer_version_is_refused_not_damaged() {
+        let path = temp_db("newer");
+        drop(Db::open(&path).unwrap());
+        Connection::open(&path).unwrap().pragma_update(None, "user_version", 99i64).unwrap();
+        let err = Db::open(&path).err().expect("must refuse");
+        assert!(err.contains("newer stellar-scaffold-indexer"), "{err}");
+        assert_eq!(user_version(&path), 99);
     }
 }
