@@ -162,6 +162,8 @@ pub fn post_deploy(ctx: &DeployContext, rpc: &dyn Rpc) -> Result<Vec<String>, St
         write_ts(&dir, &row.name, &decls, cfg.port.unwrap_or(DEFAULT_PORT))?;
         let rel = dir.strip_prefix(root).unwrap_or(&dir);
         out.push(format!("indexer: wrote {}/{}.ts", rel.display().to_string().replace('\\', "/"), row.name));
+    } else {
+        out.push("indexer: no app-lib folder, so no TypeScript client was written (set ts_out_dir to choose where)".to_string());
     }
     Ok(out)
 }
@@ -225,6 +227,16 @@ mod tests {
         let client = std::fs::read_to_string(root.join("app-lib/indexer/client.ts")).unwrap();
         assert!(client.contains("\"http://127.0.0.1:9000\""));
         assert!(root.join("app-lib/indexer/token.ts").is_file());
+    }
+
+    #[test]
+    fn says_so_when_there_is_no_place_to_write_typescript() {
+        let root = tmp("no-applib");
+        std::fs::remove_dir_all(root.join("app-lib")).unwrap();
+        let node = FakeNode::new(vec![], 1_000, 200_000);
+        let out = post_deploy(&ctx(&root, "fresh", CID), &node).unwrap();
+        assert!(out.iter().any(|l| l.contains("no TypeScript client was written")), "{out:?}");
+        assert!(!root.join("app-lib").exists());
     }
 
     #[test]
