@@ -2,10 +2,12 @@
 //!
 //! - `GET /health`
 //! - `GET /status[?contract=<name|id>]`
-//! - `GET /events?contract=<name|id>[&name=<declaration>][&after=<id>][&limit=<n>][&order=asc|desc][&all=true]`
+//! - `GET /events?contract=<name|id>[&env=<network>][&name=<declaration>][&after=<id>][&limit=<n>][&order=asc|desc][&all=true]`
 //!
 //! A contract given by name means its current deployment(s); `all=true`
-//! includes earlier deployments of that name.
+//! includes earlier deployments of that name. If the name is tracked on
+//! several networks (say `local` and `testnet`), `/events` answers 409 and
+//! asks for `env`, instead of quietly mixing events of different chains.
 
 use serde_json::{Value, json};
 use tiny_http::{Header, Method, Request, Response, Server};
@@ -47,7 +49,7 @@ pub fn handle(db: &Db, method: &Method, url: &str) -> (u16, Value) {
     let get = |k: &str| q.iter().find(|(key, _)| key == k).map(|(_, v)| v.as_str());
     let result = match path.trim_end_matches('/') {
         "" | "/health" => Ok(json!({ "ok": true })),
-        "/status" => status(db, get("contract")),
+        "/status" => status(db, get("contract"), get("env")),
         "/events" => events(db, &get),
         _ => Err((404, format!("no route {path}"))),
     };
@@ -59,23 +61,39 @@ pub fn handle(db: &Db, method: &Method, url: &str) -> (u16, Value) {
 
 type Res = Result<Value, (u16, String)>;
 
-fn select(db: &Db, contract: &str, all: bool) -> Result<Vec<ContractRow>, (u16, String)> {
+fn select(db: &Db, contract: &str, all: bool, env: Option<&str>) -> Result<Vec<ContractRow>, (u16, String)> {
     let rows = db.contracts(false).map_err(|e| (500, e))?;
     let by_id: Vec<ContractRow> = rows.iter().filter(|c| c.contract_id == contract).cloned().collect();
     if !by_id.is_empty() {
         return Ok(by_id);
     }
-    let by_name: Vec<ContractRow> = rows.into_iter().filter(|c| c.name == contract && (all || c.active)).collect();
+    let by_name: Vec<ContractRow> = rows
+        .into_iter()
+        .filter(|c| c.name == contract && (all || c.active) && env.is_none_or(|e| c.env == e))
+        .collect();
     if by_name.is_empty() {
-        Err((404, format!("no tracked contract named or with id {contract:?}")))
-    } else {
-        Ok(by_name)
+        return Err((
+            404,
+            match env {
+                Some(e) => format!("no tracked contract named {contract:?} on {e:?}"),
+                None => format!("no tracked contract named or with id {contract:?}"),
+            },
+        ));
     }
+    Ok(by_name)
 }
 
-fn status(db: &Db, contract: Option<&str>) -> Res {
+/// The networks a set of deployments is spread over, sorted and without repeats.
+fn envs_of(rows: &[ContractRow]) -> Vec<String> {
+    let mut envs: Vec<String> = rows.iter().map(|c| c.env.clone()).collect();
+    envs.sort();
+    envs.dedup();
+    envs
+}
+
+fn status(db: &Db, contract: Option<&str>, get_env: Option<&str>) -> Res {
     let rows = match contract {
-        Some(c) => select(db, c, true)?,
+        Some(c) => select(db, c, true, get_env)?,
         None => db.contracts(false).map_err(|e| (500, e))?,
     };
     let mut out = Vec::new();
@@ -110,7 +128,17 @@ fn status(db: &Db, contract: Option<&str>) -> Res {
 
 fn events<'a>(db: &Db, get: &dyn Fn(&str) -> Option<&'a str>) -> Res {
     let contract = get("contract").ok_or((400, "contract is required (a name or a contract id)".to_string()))?;
-    let rows = select(db, contract, get("all") == Some("true"))?;
+    let rows = select(db, contract, get("all") == Some("true"), get("env"))?;
+    let envs = envs_of(&rows);
+    if envs.len() > 1 {
+        return Err((
+            409,
+            format!(
+                "{contract:?} is tracked on several networks ({}); add env=<network> to say which one, or use the contract id",
+                envs.join(", ")
+            ),
+        ));
+    }
     let limit = match get("limit") {
         Some(l) => l.parse::<u32>().map_err(|_| (400, format!("limit must be a number, got {l:?}")))?,
         None => DEFAULT_LIMIT,
@@ -241,6 +269,53 @@ mod tests {
         assert_eq!(handle(&db, &Method::Get, "/events?contract=nope").0, 404);
         assert_eq!(handle(&db, &Method::Get, "/events?contract=token&order=up").0, 400);
         assert_eq!(handle(&db, &Method::Post, "/events").0, 405);
+    }
+
+    fn track_same_name_on_another_network(db: &Db) {
+        let mut other = db.contract(CID).unwrap().unwrap();
+        other.contract_id = "CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB".into();
+        other.env = "local".into();
+        other.network_passphrase = "Standalone Network ; February 2017".into();
+        other.start_ledger = None;
+        other.cursor = None;
+        other.scanned_through = None;
+        db.upsert_contract(&other).unwrap();
+    }
+
+    #[test]
+    fn a_name_on_two_networks_is_never_quietly_mixed() {
+        let db = db_with_events();
+        track_same_name_on_another_network(&db);
+
+        let (code, v) = handle(&db, &Method::Get, "/events?contract=token");
+        assert_eq!(code, 409, "{v}");
+        let msg = v["error"].as_str().unwrap();
+        assert!(msg.contains("local") && msg.contains("testnet") && msg.contains("env="), "{msg}");
+
+        // Choosing the network works, and each side shows only its own events.
+        let (code, v) = handle(&db, &Method::Get, "/events?contract=token&env=testnet");
+        assert_eq!(code, 200, "{v}");
+        assert_eq!(v["events"].as_array().unwrap().len(), 5);
+        let (_, v) = handle(&db, &Method::Get, "/events?contract=token&env=local");
+        assert_eq!(v["events"].as_array().unwrap().len(), 0);
+
+        // A contract id is unambiguous without env.
+        let (code, _) = handle(&db, &Method::Get, &format!("/events?contract={CID}"));
+        assert_eq!(code, 200);
+
+        // An unknown network is a 404, not an empty success.
+        assert_eq!(handle(&db, &Method::Get, "/events?contract=token&env=mainnet").0, 404);
+    }
+
+    #[test]
+    fn status_can_be_narrowed_to_one_network() {
+        let db = db_with_events();
+        track_same_name_on_another_network(&db);
+        let (_, all) = handle(&db, &Method::Get, "/status?contract=token");
+        assert_eq!(all["contracts"].as_array().unwrap().len(), 2);
+        let (_, one) = handle(&db, &Method::Get, "/status?contract=token&env=local");
+        assert_eq!(one["contracts"].as_array().unwrap().len(), 1);
+        assert_eq!(one["contracts"][0]["env"], "local");
     }
 
     #[test]

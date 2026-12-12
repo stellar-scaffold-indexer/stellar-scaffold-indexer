@@ -81,12 +81,19 @@ export interface ContractStatus {{
 
 export interface IndexerOptions {{
   baseUrl?: string;
+  /**
+   * Which network's deployment to read, e.g. "testnet" or "local". Needed only
+   * when the same contract name is tracked on several networks; without it the
+   * indexer refuses to guess and the call throws.
+   */
+  env?: string;
   fetch?: typeof fetch;
 }}
 
 export function createIndexerClient<E>(contract: string, options: IndexerOptions = {{}}) {{
   const base = (options.baseUrl ?? DEFAULT_INDEXER_URL).replace(/\/+$/, "");
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
+  const env = options.env;
 
   async function get<T>(path: string, params: Record<string, string | number | undefined>): Promise<T> {{
     const query = new URLSearchParams();
@@ -99,15 +106,15 @@ export function createIndexerClient<E>(contract: string, options: IndexerOptions
   return {{
     /** All events of this contract, decoded where possible. */
     list(options: ListOptions = {{}}): Promise<Page<EventOf<E> | UndecodedEvent>> {{
-      return get("/events", {{ contract, ...options }});
+      return get("/events", {{ contract, env, ...options }});
     }},
     /** Events with one declaration name, fully typed. */
     listByName<K extends keyof E & string>(name: K, options: ListOptions = {{}}): Promise<Page<IndexedEvent<K, E[K]>>> {{
-      return get("/events", {{ contract, name, ...options }});
+      return get("/events", {{ contract, name, env, ...options }});
     }},
     /** Indexing progress and gaps for this contract's deployments. */
     async status(): Promise<ContractStatus[]> {{
-      const s = await get<{{ contracts: ContractStatus[] }}>("/status", {{ contract }});
+      const s = await get<{{ contracts: ContractStatus[] }}>("/status", {{ contract, env }});
       return s.contracts;
     }},
   }};
