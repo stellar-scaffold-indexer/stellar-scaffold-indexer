@@ -5,6 +5,7 @@ edition = "2024"
 rust-version = "1.85"
 description = "Scaffold Stellar extension that indexes your contracts' events into SQLite and serves them, with typed TypeScript queries"
 license = "Apache-2.0"
+repository = "https://github.com/stellar-scaffold-indexer/stellar-scaffold-indexer"
 readme = "README.md"
 keywords = ["stellar", "soroban", "scaffold", "indexer", "events"]
 categories = ["command-line-utilities", "development-tools"]

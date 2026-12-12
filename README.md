@@ -20,7 +20,7 @@ This extension does that job once, inside the Scaffold build:
 ## Install
 
 ```sh
-cargo install --git https://github.com/<owner>/stellar-scaffold-indexer
+cargo install --git https://github.com/stellar-scaffold-indexer/stellar-scaffold-indexer
 ```
 
 This puts `stellar-scaffold-indexer` on your `PATH`, where Scaffold finds it.
