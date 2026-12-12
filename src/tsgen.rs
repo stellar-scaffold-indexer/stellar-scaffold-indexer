@@ -170,7 +170,8 @@ pub fn contract_module(
     }
     let type_name = format!("{}Events", pascal(contract_name));
     out.push_str(&format!(
-        "/** Event declarations of the `{contract_name}` contract, by name. */\n"
+        "/** Event declarations of the `{}` contract, by name. */\n",
+        comment(contract_name)
     ));
     if entries.is_empty() {
         out.push_str(&format!(
@@ -183,8 +184,9 @@ pub fn contract_module(
         ));
     }
     out.push_str(&format!(
-        "export const contractName = {};\n\n/** Query the indexer for `{contract_name}` events. */\nexport function {}Events(options?: IndexerOptions) {{\n  return createIndexerClient<{type_name}>(contractName, options);\n}}\n",
+        "export const contractName = {};\n\n/** Query the indexer for `{}` events. */\nexport function {}Events(options?: IndexerOptions) {{\n  return createIndexerClient<{type_name}>(contractName, options);\n}}\n",
         serde_json::to_string(contract_name).unwrap_or_default(),
+        comment(contract_name),
         camel(contract_name),
     ));
     out
@@ -296,7 +298,7 @@ impl<'a> Types<'a> {
                 self.names
                     .get(&name)
                     .cloned()
-                    .unwrap_or_else(|| format!("unknown /* {name} */"))
+                    .unwrap_or_else(|| format!("unknown /* {} */", comment(&name)))
             }
             T::Bool => "boolean".into(),
             T::Void => "null".into(),
@@ -385,7 +387,9 @@ impl<'a> Types<'a> {
                     let cases: Vec<String> = e
                         .cases
                         .iter()
-                        .map(|c| format!("{} = {}", c.name.to_utf8_string_lossy(), c.value))
+                        .map(|c| {
+                            format!("{} = {}", comment(&c.name.to_utf8_string_lossy()), c.value)
+                        })
                         .collect();
                     out.push_str(&number_union(
                         name,
@@ -398,7 +402,9 @@ impl<'a> Types<'a> {
                     let cases: Vec<String> = e
                         .cases
                         .iter()
-                        .map(|c| format!("{} = {}", c.name.to_utf8_string_lossy(), c.value))
+                        .map(|c| {
+                            format!("{} = {}", comment(&c.name.to_utf8_string_lossy()), c.value)
+                        })
                         .collect();
                     out.push_str(&error_enum(name, &doc_text(&e.doc), &cases));
                 }
@@ -472,6 +478,13 @@ fn error_enum(name: &str, doc: &str, cases: &[String]) -> String {
     )
 }
 
+/// Text from a contract's spec that is printed inside a `/* */` comment. The
+/// spec is chosen by whoever deployed the contract, so it must not be able to
+/// end the comment and write code into the generated file.
+fn comment(s: &str) -> String {
+    s.replace("*/", "*\\/")
+}
+
 fn doc_prefix(doc: &str) -> String {
     if doc.is_empty() {
         String::new()
@@ -488,7 +501,7 @@ fn type_label(t: &ScSpecTypeDef) -> String {
         }
         T::Bytes | T::BytesN(_) => "bytes as hex".into(),
         T::Address | T::MuxedAddress => "address (strkey)".into(),
-        T::Udt(u) => u.name.to_utf8_string_lossy(),
+        T::Udt(u) => comment(&u.name.to_utf8_string_lossy()),
         _ => t.name().to_string(),
     }
 }
@@ -704,6 +717,53 @@ mod tests {
                 d.fields["why"],
                 serde_json::json!({ "error": "Contract(2)", "code": 2 })
             );
+        }
+
+        /// The contract's spec is chosen by whoever deployed it. No name in it
+        /// may end a comment and put code into the generated file.
+        #[test]
+        fn hostile_names_in_a_spec_cannot_write_code_into_the_module() {
+            let evil = "*/ INJECTED(); /*";
+            let ev = decl(
+                "Hit",
+                &["hit"],
+                vec![
+                    param("a", udt("Mode"), false),
+                    param("b", udt("Fail"), false),
+                    param("c", udt("Box"), false),
+                    param("d", udt(evil), false),
+                ],
+                ScSpecEventDataFormat::Map,
+            );
+            let spec = [
+                enum_def("Mode", &[(evil, 0)]),
+                error_enum_def("Fail", &[(evil, 1)]),
+                struct_def("Box", vec![field("x", udt(evil))]),
+            ];
+            let m = contract_module("evil", &[ev], &spec);
+
+            // Remove every comment; nothing hostile may be left in the code.
+            let mut code = String::new();
+            let mut rest = m.as_str();
+            while let Some(start) = rest.find("/*") {
+                code.push_str(&rest[..start]);
+                let after = &rest[start + 2..];
+                let end = after.find("*/").expect("a comment is never left open");
+                rest = &after[end + 2..];
+            }
+            code.push_str(rest);
+            assert!(
+                !code.contains("INJECTED"),
+                "code survived outside comments:\n{m}"
+            );
+            assert!(m.contains("*\\/ INJECTED"), "{m}");
+
+            // The contract name is also printed in comments. Its only other
+            // appearance is a quoted JSON string, which cannot end a comment.
+            let m = contract_module(evil, &[], &[]);
+            for line in m.lines().filter(|l| l.contains("*/ INJECTED")) {
+                assert!(line.starts_with("export const contractName = \""), "{m}");
+            }
         }
 
         fn spec() -> Vec<ScSpecEntry> {
