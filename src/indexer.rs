@@ -17,7 +17,7 @@
 //! empty success rather than an error, so the error alone cannot be relied on).
 
 use serde_json::{Value, json};
-use stellar_xdr::{Limits, ReadXdr, ScVal};
+use stellar_xdr::{ReadXdr, ScVal};
 
 use crate::db::{ContractRow, Db, StoredEvent};
 use crate::decode::decode;
@@ -194,9 +194,9 @@ pub fn to_stored(
     let topics: Vec<Option<ScVal>> = ev
         .topic
         .iter()
-        .map(|t| ScVal::from_xdr_base64(t, Limits::none()).ok())
+        .map(|t| ScVal::from_xdr_base64(t, crate::scval::limits(t.len())).ok())
         .collect();
-    let data = ScVal::from_xdr_base64(&ev.value, Limits::none()).ok();
+    let data = ScVal::from_xdr_base64(&ev.value, crate::scval::limits(ev.value.len())).ok();
     let topics_json = Value::Array(
         topics
             .iter()
@@ -281,7 +281,7 @@ pub(crate) mod tests {
     use crate::decode::tests::{addr, i128v, sym, transfer_decl};
     use crate::rpc::EventsPage;
     use std::cell::RefCell;
-    use stellar_xdr::{ScSpecEntry, WriteXdr};
+    use stellar_xdr::{Limits, ScSpecEntry, WriteXdr};
 
     pub const CID: &str = "CB2PWFKIFMJA6XUP2WJCTFC2PA5ZNZ735D6C2UUF556FDAMQK2UQASAY";
 

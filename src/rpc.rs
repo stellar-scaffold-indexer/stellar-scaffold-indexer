@@ -347,9 +347,9 @@ impl HttpRpc {
                 let xdr = e.get("xdr").and_then(Value::as_str).ok_or_else(|| {
                     RpcError::Other("getLedgerEntries: an entry has no xdr".into())
                 })?;
-                LedgerEntryData::from_xdr_base64(xdr, Limits::none()).map_err(|err| {
-                    RpcError::Other(format!("getLedgerEntries: unreadable entry: {err}"))
-                })
+                LedgerEntryData::from_xdr_base64(xdr, crate::scval::limits(xdr.len())).map_err(
+                    |err| RpcError::Other(format!("getLedgerEntries: unreadable entry: {err}")),
+                )
             })
             .collect()
     }

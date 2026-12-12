@@ -8,8 +8,24 @@
 use num_bigint::{BigInt, BigUint};
 use serde_json::{Map, Value, json};
 use stellar_xdr::{
-    Int128Parts, Int256Parts, ScError, ScMap, ScSpecTypeDef, ScVal, UInt128Parts, UInt256Parts,
+    Int128Parts, Int256Parts, Limits, ScError, ScMap, ScSpecTypeDef, ScVal, UInt128Parts,
+    UInt256Parts,
 };
+
+/// How deeply nested XDR from the network or from a contract may be. The
+/// values and spec types are decoded and printed recursively, so unbounded
+/// nesting from a hostile node or contract would overflow the stack and kill
+/// the process. Soroban itself uses this depth.
+const MAX_XDR_DEPTH: u32 = 500;
+
+/// Limits for decoding `len` bytes of untrusted XDR: bounded depth, and a
+/// length limit equal to the input's own size.
+pub fn limits(len: usize) -> Limits {
+    Limits {
+        depth: MAX_XDR_DEPTH,
+        len,
+    }
+}
 
 pub fn to_json(v: &ScVal) -> Value {
     match v {
@@ -181,6 +197,38 @@ fn i256_string(p: &Int256Parts) -> String {
         + (BigInt::from(p.lo_hi) << 64usize)
         + BigInt::from(p.lo_lo);
     n.to_string()
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+    use stellar_xdr::{ReadXdr, ScVec, WriteXdr};
+
+    fn nested(levels: usize) -> ScVal {
+        let mut v = ScVal::U32(1);
+        for _ in 0..levels {
+            v = ScVal::Vec(Some(ScVec(vec![v].try_into().unwrap())));
+        }
+        v
+    }
+
+    #[test]
+    fn untrusted_xdr_that_is_nested_too_deeply_is_an_error_not_a_crash() {
+        // Building and encoding the deep value recurses too: use a big stack so
+        // that only the decoder's limit is under test.
+        std::thread::Builder::new()
+            .stack_size(256 * 1024 * 1024)
+            .spawn(|| {
+                let ok = nested(20).to_xdr(Limits::none()).unwrap();
+                assert!(ScVal::from_xdr(&ok, limits(ok.len())).is_ok());
+
+                let deep = nested(400).to_xdr(Limits::none()).unwrap();
+                assert!(ScVal::from_xdr(&deep, limits(deep.len())).is_err());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 }
 
 #[cfg(test)]
