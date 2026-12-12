@@ -153,14 +153,6 @@ Integers wider than 32 bits are decimal strings, bytes are hex, addresses are st
 | Contract already deployed when the extension was added | The oldest ledger the RPC node holds, so the retained history is backfilled. |
 | Upgrade, or an unchanged contract already tracked | Where it left off. |
 
-## Alternatives
-
-[SoroTrail](https://github.com/sorotrail/SoroTrail) is a more mature, general-purpose Soroban indexer: a Go service documented with Postgres, SQLite and ClickHouse backends, Docker images, multi-provider RPC failover, rate limiting, API keys, configurable CORS, an OpenAPI 3.1 spec with generated Go and Python clients, and a `replay` command that re-decodes old events because it stores the raw XDR next to the decoded JSON. Other projects build an explorer UI and alerting on top of it. If you need a production or hosted indexer, a database other than SQLite, alerting, or to re-decode history, use it. This project does not try to compete with that.
-
-What this project is for: building with Scaffold and wanting events in your dev loop with no per-contract setup. The extension hooks into `stellar scaffold build`/`watch`, reads each deployed contract's event declarations from its own spec, tracks it from its deploy ledger, and writes a TypeScript client typed per contract (structs, enums, unions). Its API only answers localhost pages. The trade-offs are the ones in [Limits](#limits): one SQLite file, one poll loop, and stored events are not re-decoded by newer versions.
-
-Compared on 2026-12-12 against SoroTrail commit `3ad74dc`, which I built and ran on the same testnet contract. Its README does not mention Scaffold, and its generated clients come from one fixed API spec, so event payloads are not typed per contract (its API returns the raw value, for example `{"map":[{"key":{"symbol":"a_number"},"val":{"u64":"3"}}...]}`). Observed with the SQLite run its README documents, `DATABASE_URL=sqlite:./sorotrail.db`: the server exited with "connecting to postgres: cannot parse". With a Postgres container it started, but with the default 24-hour backfill it stored 0 events in about 6 minutes for a contract that had 2 in range: the RPC's first `getEvents` page was empty (the events were on page 2, behind a cursor) and each poll started the backfill over. With `START_LEDGER` set just before the events it stored both within 4 seconds of becoming healthy, with the same event ids as this project. One contract on one day, so treat it as an observation, not a verdict.
-
 ## Limits
 
 - History older than the RPC node's retention window cannot be fetched; the indexer records it as a gap instead of pretending it is complete. A provider with longer retention gives a longer backfill.
