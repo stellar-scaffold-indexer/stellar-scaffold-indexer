@@ -43,7 +43,9 @@ pub fn events(entries: &[ScSpecEntry]) -> Vec<ScSpecEventV0> {
 /// Every spec entry from a stored spec section; empty when there is none or
 /// it cannot be read.
 pub fn entries_from_section(section: Option<&[u8]>) -> Vec<ScSpecEntry> {
-    section.and_then(|s| parse_entries(s).ok()).unwrap_or_default()
+    section
+        .and_then(|s| parse_entries(s).ok())
+        .unwrap_or_default()
 }
 
 /// Event declarations from a stored spec section; empty when there is none
