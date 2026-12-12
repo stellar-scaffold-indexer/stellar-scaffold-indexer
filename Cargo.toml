@@ -2,7 +2,7 @@
 name = "stellar-scaffold-indexer"
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.88"
 description = "Scaffold Stellar extension that indexes your contracts' events into SQLite and serves them, with typed TypeScript queries"
 license = "Apache-2.0"
 repository = "https://github.com/stellar-scaffold-indexer/stellar-scaffold-indexer"
