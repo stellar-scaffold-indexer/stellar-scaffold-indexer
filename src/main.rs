@@ -210,7 +210,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 );
             }
             std::thread::spawn(move || server::serve(server, http_db));
-            let mut reporter = Reporter::default();
+            let mut reporter = Reporter { retrying: true, ..Default::default() };
             let mut failed_rounds = 0u32;
             loop {
                 let failed = sync_once(&mut poll_db, &mut reporter);
@@ -250,6 +250,8 @@ fn sync_once(db: &mut Db, reporter: &mut Reporter) -> usize {
 struct Reporter {
     /// The error each failing contract was last reported with.
     failing: HashMap<String, String>,
+    /// True in the long-running loop, where a failed contract is tried again.
+    retrying: bool,
 }
 
 impl Reporter {
@@ -271,7 +273,8 @@ impl Reporter {
                     return None;
                 }
                 self.failing.insert(c.contract_id.clone(), e.clone());
-                Some(format!("{who}: {e} (still retrying; the same error is not repeated)"))
+                let note = if self.retrying { " (still retrying; the same error is not repeated)" } else { "" };
+                Some(format!("{who}: {e}{note}"))
             }
         }
     }
@@ -315,7 +318,10 @@ mod tests {
         let (mut r, c) = (Reporter::default(), contract("CAAAAAAAAAAAAAAAAAAAAAAAA"));
         let down: Result<PollReport, String> = Err("getHealth to https://rpc: connection refused".into());
 
-        assert!(r.line(&c, &down).unwrap().contains("connection refused"));
+        let first = r.line(&c, &down).unwrap();
+        assert!(first.contains("connection refused"));
+        // A one-shot run does not retry, so it must not claim to.
+        assert!(!first.contains("retrying"), "{first}");
         assert_eq!(r.line(&c, &down), None);
         assert_eq!(r.line(&c, &down), None);
         // A different problem is news again.
@@ -327,6 +333,13 @@ mod tests {
         assert!(r.line(&c, &ok(3)).unwrap().contains("+3 events"));
         // The same error after recovery is reported again.
         assert!(r.line(&c, &down).is_some());
+    }
+
+    #[test]
+    fn the_long_running_loop_says_it_keeps_retrying() {
+        let mut r = Reporter { retrying: true, ..Default::default() };
+        let line = r.line(&contract("CAAAAAAAAAAAAAAAAAAAAAAAA"), &Err("boom".into())).unwrap();
+        assert!(line.contains("still retrying"), "{line}");
     }
 
     #[test]
