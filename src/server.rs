@@ -209,6 +209,18 @@ mod tests {
     }
 
     #[test]
+    fn event_names_match_regardless_of_case() {
+        let db = db_with_events();
+        for name in ["Transfer", "transfer", "TRANSFER"] {
+            let (code, v) = handle(&db, &Method::Get, &format!("/events?contract=token&name={name}"));
+            assert_eq!(code, 200, "{v}");
+            assert_eq!(v["events"].as_array().unwrap().len(), 5, "name={name}");
+        }
+        let (_, none) = handle(&db, &Method::Get, "/events?contract=token&name=Mint");
+        assert!(none["events"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
     fn reports_status_and_errors() {
         let db = db_with_events();
         let (_, s) = handle(&db, &Method::Get, "/status");

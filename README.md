@@ -90,7 +90,7 @@ All accept `--project <dir>` and `--db <path>`.
 
 Localhost only, JSON, CORS open for local dev servers.
 
-- `GET /events?contract=<name or id>` with optional `name=<declaration>`, `after=<event id>`, `limit=<1-1000, default 100>`, `order=asc|desc`, `all=true` (include earlier deployments of that name). Returns `{ events, next }`; pass `next` as `after` for the next page.
+- `GET /events?contract=<name or id>` with optional `name=<declaration>` (the event struct's name, matched without regard to case), `after=<event id>`, `limit=<1-1000, default 100>`, `order=asc|desc`, `all=true` (include earlier deployments of that name). Returns `{ events, next }`; pass `next` as `after` for the next page.
 - `GET /status[?contract=<name or id>]` returns each deployment's progress, event count and gaps.
 - `GET /health`
 

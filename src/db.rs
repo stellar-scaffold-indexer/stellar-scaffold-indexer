@@ -352,7 +352,7 @@ impl Db {
         }
         sql.push(')');
         if let Some(name) = &q.name {
-            sql.push_str(" AND name = ?");
+            sql.push_str(" AND name = ? COLLATE NOCASE");
             args.push(name.clone().into());
         }
         if let Some(after) = &q.after {
