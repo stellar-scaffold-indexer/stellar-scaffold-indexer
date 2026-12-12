@@ -6,6 +6,7 @@ mod db;
 mod decode;
 mod hooks;
 mod indexer;
+mod redact;
 mod rpc;
 mod scaffold;
 mod scval;

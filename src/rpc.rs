@@ -74,7 +74,9 @@ pub enum RpcError {
 impl std::fmt::Display for RpcError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            RpcError::OutOfRange(m) | RpcError::Other(m) => f.write_str(m),
+            // Whatever the message says, an RPC URL in it is shown without
+            // its path, query or credentials.
+            RpcError::OutOfRange(m) | RpcError::Other(m) => f.write_str(&crate::redact::in_text(m)),
         }
     }
 }
@@ -150,6 +152,11 @@ impl HttpRpc {
         }
     }
 
+    /// The node's address as it may be printed: no credentials, path or query.
+    fn shown(&self) -> String {
+        crate::redact::url(&self.url)
+    }
+
     /// The same client, sending these headers with every request.
     pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
         self.headers = headers;
@@ -177,7 +184,7 @@ impl HttpRpc {
         }
         Err(RpcError::Other(format!(
             "{method} to {}: {last} (gave up after {MAX_ATTEMPTS} attempts)",
-            self.url
+            self.shown()
         )))
     }
 
@@ -190,16 +197,18 @@ impl HttpRpc {
             Ok(r) => r,
             // A malformed URL or header will not get better by waiting. The
             // message never includes the header values.
-            Err(ureq::Error::BadUri(e)) => {
+            // The library's text repeats the URL, which may hold a key: it is
+            // not passed on.
+            Err(ureq::Error::BadUri(_)) => {
                 return Attempt::Done(Err(RpcError::Other(format!(
-                    "{method} to {}: {e}",
-                    self.url
+                    "{method}: the RPC URL ({}) is not valid; check it. It is not printed in full because it may contain a key",
+                    self.shown()
                 ))));
             }
             Err(ureq::Error::Http(_)) => {
                 return Attempt::Done(Err(RpcError::Other(format!(
                     "{method} to {}: the request is not valid (check the RPC headers in the Scaffold config)",
-                    self.url
+                    self.shown()
                 ))));
             }
             // Connection refused, DNS, timeout, reset: the node may be restarting.
@@ -228,7 +237,7 @@ impl HttpRpc {
         if !(200..300).contains(&status) {
             return Attempt::Done(Err(RpcError::Other(format!(
                 "{method} to {}: HTTP {status}",
-                self.url
+                self.shown()
             ))));
         }
         let v: Value = match resp.body_mut().read_json() {
@@ -653,6 +662,83 @@ mod tests {
             "{err}"
         );
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 4);
+    }
+
+    const KEYED: &str = "PATHKEY123/?apikey=QUERYKEY456";
+
+    /// Every way a call can fail, against a URL that carries credentials in
+    /// its user info, path and query. None of them may show a secret.
+    #[test]
+    fn no_error_shows_the_credentials_in_the_rpc_url() {
+        let secrets = ["PATHKEY123", "QUERYKEY456", "pa55word", "someuser"];
+        let check = |err: String, host_expected: bool| {
+            for s in secrets {
+                assert!(!err.contains(s), "{s} leaked in: {err}");
+            }
+            if host_expected {
+                assert!(
+                    err.contains("127.0.0.1"),
+                    "the host should still be shown: {err}"
+                );
+            }
+        };
+        let with_secrets = |url: &str| {
+            format!(
+                "{}/v1/{KEYED}",
+                url.replacen("http://", "http://someuser:pa55word@", 1)
+            )
+        };
+
+        // refused connection (gives up after retries)
+        let dead = quick(&with_secrets("http://127.0.0.1:9"));
+        check(dead.health().unwrap_err().to_string(), true);
+
+        // an HTTP error status
+        let (url, _) = scripted_server(vec![http("401 Unauthorized", "", "no")]);
+        check(
+            quick(&with_secrets(&url)).health().unwrap_err().to_string(),
+            true,
+        );
+
+        // retried statuses that never recover
+        let (url, _) = scripted_server(
+            (0..MAX_ATTEMPTS)
+                .map(|_| http("503 Service Unavailable", "", ""))
+                .collect(),
+        );
+        check(
+            quick(&with_secrets(&url)).health().unwrap_err().to_string(),
+            true,
+        );
+
+        // a response cut off mid-body, every time
+        let cut = || {
+            "HTTP/1.1 200 OK\r\nContent-Length: 500\r\nConnection: close\r\n\r\n{\"a\"".to_string()
+        };
+        let (url, _) = scripted_server((0..MAX_ATTEMPTS).map(|_| cut()).collect());
+        check(
+            quick(&with_secrets(&url)).health().unwrap_err().to_string(),
+            true,
+        );
+
+        // a body that is not JSON (the message does not mention the node at all)
+        let (url, _) = scripted_server(vec![http(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            "nope",
+        )]);
+        check(
+            quick(&with_secrets(&url)).health().unwrap_err().to_string(),
+            false,
+        );
+
+        // a URL the HTTP library rejects: nothing of it is echoed
+        for bad in [
+            "someuser:pa55word@host/PATHKEY123?apikey=QUERYKEY456",
+            "http://bad host/PATHKEY123?apikey=QUERYKEY456",
+        ] {
+            check(quick(bad).health().unwrap_err().to_string(), false);
+        }
     }
 
     #[test]
