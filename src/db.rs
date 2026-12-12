@@ -57,7 +57,18 @@ type Migration = fn(&Connection) -> rusqlite::Result<()>;
 /// Schema changes in order. Entry `i` upgrades a database from version `i` to
 /// `i + 1`, and the version is stored in SQLite's `user_version`. Never edit
 /// or reorder an existing entry: databases in the wild have already passed it.
-const MIGRATIONS: &[Migration] = &[|c| c.execute_batch(SCHEMA_V1)];
+const MIGRATIONS: &[Migration] = &[
+    |c| c.execute_batch(SCHEMA_V1),
+    // 2: how the latest polls went, so `status` can show a stalled indexer.
+    |c| {
+        c.execute_batch(
+            "ALTER TABLE contracts ADD COLUMN last_poll_at INTEGER;
+             ALTER TABLE contracts ADD COLUMN last_ok_at INTEGER;
+             ALTER TABLE contracts ADD COLUMN last_error TEXT;
+             ALTER TABLE contracts ADD COLUMN node_latest_ledger INTEGER;",
+        )
+    },
+];
 
 /// Brings a database up to the newest schema. Each step runs in its own
 /// immediate transaction and re-reads the version inside it, so the Scaffold
@@ -120,6 +131,19 @@ pub struct StoredEvent {
     pub data: Value,
     pub topics_xdr: Vec<String>,
     pub value_xdr: String,
+}
+
+/// How the most recent polls of a contract went (unix seconds).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PollStatus {
+    /// The last time a poll was tried, successful or not.
+    pub last_poll_at: Option<u64>,
+    /// The last time a poll completed without an error.
+    pub last_ok_at: Option<u64>,
+    /// Why the latest poll failed; `None` when it succeeded.
+    pub last_error: Option<String>,
+    /// The node's latest ledger at the last successful poll.
+    pub node_latest_ledger: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -260,6 +284,47 @@ impl Db {
             self.set_inactive(id, &format!("replaced by {}", keep.contract_id))?;
         }
         Ok(ids)
+    }
+
+    pub fn record_poll_ok(&self, id: &str, node_latest_ledger: u32) -> R<()> {
+        let t = now() as i64;
+        self.conn
+            .execute(
+                "UPDATE contracts SET last_poll_at = ?2, last_ok_at = ?2, last_error = NULL, node_latest_ledger = ?3 \
+                 WHERE contract_id = ?1",
+                params![id, t, node_latest_ledger],
+            )
+            .map(|_| ())
+            .map_err(e)
+    }
+
+    pub fn record_poll_error(&self, id: &str, error: &str) -> R<()> {
+        self.conn
+            .execute(
+                "UPDATE contracts SET last_poll_at = ?2, last_error = ?3 WHERE contract_id = ?1",
+                params![id, now() as i64, error],
+            )
+            .map(|_| ())
+            .map_err(e)
+    }
+
+    pub fn poll_status(&self, id: &str) -> R<PollStatus> {
+        self.conn
+            .query_row(
+                "SELECT last_poll_at, last_ok_at, last_error, node_latest_ledger FROM contracts WHERE contract_id = ?1",
+                [id],
+                |r| {
+                    Ok(PollStatus {
+                        last_poll_at: r.get::<_, Option<i64>>(0)?.map(|v| v as u64),
+                        last_ok_at: r.get::<_, Option<i64>>(1)?.map(|v| v as u64),
+                        last_error: r.get(2)?,
+                        node_latest_ledger: r.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .map(Option::unwrap_or_default)
+            .map_err(e)
     }
 
     pub fn set_inactive(&self, id: &str, note: &str) -> R<()> {
@@ -525,6 +590,63 @@ mod tests {
         db.record_gap("C2", 1, 100, "r").unwrap();
         assert_eq!(db.gaps("C1").unwrap().len(), 1);
         assert_eq!(db.gaps("C2").unwrap().len(), 1);
+    }
+
+    fn add_contract(db: &Db) {
+        db.upsert_contract(&ContractRow {
+            contract_id: "C1".into(),
+            name: "token".into(),
+            env: "testnet".into(),
+            rpc_url: "https://rpc".into(),
+            network_passphrase: "p".into(),
+            wasm_hash: None,
+            spec: None,
+            start_ledger: None,
+            cursor: None,
+            scanned_through: None,
+            active: true,
+            note: None,
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn poll_outcomes_are_remembered_and_a_success_clears_the_error() {
+        let db = Db::memory();
+        add_contract(&db);
+        assert_eq!(db.poll_status("C1").unwrap(), PollStatus::default());
+
+        db.record_poll_error("C1", "connection refused").unwrap();
+        let failed = db.poll_status("C1").unwrap();
+        assert_eq!(failed.last_error.as_deref(), Some("connection refused"));
+        assert!(failed.last_poll_at.is_some());
+        assert_eq!(failed.last_ok_at, None);
+
+        db.record_poll_ok("C1", 777).unwrap();
+        let ok = db.poll_status("C1").unwrap();
+        assert_eq!(ok.last_error, None);
+        assert_eq!(ok.node_latest_ledger, Some(777));
+        assert!(ok.last_ok_at.is_some());
+    }
+
+    #[test]
+    fn a_v1_database_gains_the_poll_columns_with_its_data_intact() {
+        let path = temp_db("v1-to-v2");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(SCHEMA_V1).unwrap();
+            c.pragma_update(None, "user_version", 1i64).unwrap();
+            c.execute(
+                "INSERT INTO contracts (contract_id, name, env, rpc_url, network_passphrase, active, registered_at, updated_at) \
+                 VALUES ('C1', 'token', 'testnet', 'u', 'p', 1, 1, 1)",
+                [],
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        assert_eq!(db.contract("C1").unwrap().unwrap().name, "token");
+        db.record_poll_error("C1", "boom").unwrap();
+        assert_eq!(db.poll_status("C1").unwrap().last_error.as_deref(), Some("boom"));
     }
 
     #[test]

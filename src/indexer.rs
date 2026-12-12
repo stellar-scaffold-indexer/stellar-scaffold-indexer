@@ -39,6 +39,8 @@ const MAX_REQUESTS_PER_POLL: usize = 50;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct PollReport {
+    /// The node's latest ledger when the poll ended.
+    pub latest_ledger: u32,
     pub inserted: usize,
     pub gaps: Vec<(u32, u32)>,
     pub reset: bool,
@@ -161,6 +163,7 @@ pub fn poll_contract(
             break;
         }
     }
+    report.latest_ledger = health.latest_ledger;
     Ok(report)
 }
 
@@ -200,7 +203,8 @@ pub fn short(id: &str) -> String {
 }
 
 /// Polls every active contract, asking each RPC node for its ledger range
-/// once per round.
+/// once per round. How each contract's poll went is stored, so `status` can
+/// tell a stalled indexer from a current one.
 pub fn poll_all(
     db: &mut Db,
     rpc_for: &dyn Fn(&str) -> Box<dyn Rpc>,
@@ -220,6 +224,11 @@ pub fn poll_all(
             Ok(h) => poll_contract(db, rpc.as_ref(), h, &c.contract_id, limit, log),
             Err(e) => Err(e),
         };
+        match &result {
+            Ok(r) if r.reset => {}
+            Ok(r) => db.record_poll_ok(&c.contract_id, r.latest_ledger)?,
+            Err(e) => db.record_poll_error(&c.contract_id, e)?,
+        }
         out.push((c, result));
     }
     Ok(out)
@@ -268,23 +277,31 @@ pub(crate) mod tests {
         pub latest: u32,
         pub silent: bool,
         pub requests: RefCell<u32>,
+        /// When set, every call fails like an unreachable node.
+        pub down: std::cell::Cell<bool>,
     }
 
     impl FakeNode {
         pub fn new(events: Vec<RawEvent>, oldest: u32, latest: u32) -> Self {
             let mut events = events;
             events.sort_by(|a, b| a.id.cmp(&b.id));
-            FakeNode { events, oldest, latest, silent: false, requests: RefCell::new(0) }
+            FakeNode { events, oldest, latest, silent: false, requests: RefCell::new(0), down: std::cell::Cell::new(false) }
         }
     }
 
     impl Rpc for FakeNode {
         fn health(&self) -> Result<Health, RpcError> {
+            if self.down.get() {
+                return Err(RpcError::Other("getHealth to fake: connection refused".into()));
+            }
             Ok(Health { oldest_ledger: self.oldest, latest_ledger: self.latest })
         }
 
         fn get_events(&self, _c: &str, pos: &Position, limit: u32) -> Result<EventsPage, RpcError> {
             *self.requests.borrow_mut() += 1;
+            if self.down.get() {
+                return Err(RpcError::Other("getEvents to fake: connection refused".into()));
+            }
             let (start_ledger, after): (u32, Option<&str>) = match pos {
                 Position::StartLedger(l) => (*l, None),
                 Position::Cursor(c) => (cursor_ledger(c).unwrap(), Some(c.as_str())),
@@ -342,6 +359,42 @@ pub(crate) mod tests {
     fn all(db: &Db) -> Vec<StoredEvent> {
         db.events(&crate::db::EventQuery { contract_ids: vec![CID.into()], limit: 100_000, ..Default::default() })
             .unwrap()
+    }
+
+    /// Lets a test keep control of a fake node that `poll_all` also uses.
+    struct Shared(std::rc::Rc<FakeNode>);
+    impl Rpc for Shared {
+        fn health(&self) -> Result<Health, RpcError> {
+            self.0.health()
+        }
+        fn get_events(&self, c: &str, pos: &Position, limit: u32) -> Result<EventsPage, RpcError> {
+            self.0.get_events(c, pos, limit)
+        }
+    }
+
+    #[test]
+    fn a_down_node_is_recorded_and_recovery_clears_it() {
+        let node = std::rc::Rc::new(FakeNode::new((0..3).map(|i| transfer_event(1_000 + i, 1, i as i64)).collect(), 500, 2_000));
+        let mut db = Db::memory();
+        track(&db, Some(900));
+        let shared = node.clone();
+        let rpc_for = move |_: &str| -> Box<dyn Rpc> { Box::new(Shared(shared.clone())) };
+
+        node.down.set(true);
+        let results = poll_all(&mut db, &rpc_for, 100, &mut |_| {}).unwrap();
+        assert!(results[0].1.is_err());
+        let s = db.poll_status(CID).unwrap();
+        assert!(s.last_error.as_deref().unwrap().contains("connection refused"), "{s:?}");
+        assert_eq!(s.last_ok_at, None);
+        assert_eq!(all(&db).len(), 0);
+
+        node.down.set(false);
+        poll_all(&mut db, &rpc_for, 100, &mut |_| {}).unwrap();
+        let s = db.poll_status(CID).unwrap();
+        assert_eq!(s.last_error, None);
+        assert_eq!(s.node_latest_ledger, Some(2_000));
+        assert!(s.last_ok_at.is_some());
+        assert_eq!(all(&db).len(), 3);
     }
 
     #[test]
