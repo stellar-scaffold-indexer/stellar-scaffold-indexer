@@ -1,0 +1,458 @@
+//! The polling loop: brings one contract's stored events up to the node's
+//! latest ledger, and records — loudly — any ledgers it could not read
+//! because the node no longer holds them.
+//!
+//! Position handling mirrors how stellar-rpc's `getEvents` works:
+//!
+//! - A request scans one window of at most 10,000 ledgers from its start.
+//! - If the window holds more events than the page limit, the response
+//!   cursor is the last event's id and the next request continues after it.
+//! - Otherwise the cursor marks the end of the window, which has then been
+//!   read completely; the next request starts at the following ledger.
+//!
+//! Before every request the start position is compared with the oldest
+//! ledger the node still holds. Anything older is gone from the node, so the
+//! skipped range is stored as a gap and reported, instead of being lost
+//! without a trace (some providers answer an out-of-range request with an
+//! empty success rather than an error, so the error alone cannot be relied on).
+
+use serde_json::{Value, json};
+use stellar_xdr::{Limits, ReadXdr, ScVal};
+
+use crate::db::{ContractRow, Db, StoredEvent};
+use crate::decode::decode;
+use crate::rpc::{Health, Position, RawEvent, Rpc, RpcError, cursor_ledger};
+use crate::scval::to_json;
+use crate::spec;
+
+/// A tracked contract whose scanned position is this far beyond the node's
+/// latest ledger is on a network that was reset (a restarted local
+/// quickstart, or a testnet reset).
+const RESET_MARGIN: u32 = 10;
+
+/// Upper bound on requests per contract per poll, so one contract with a
+/// long backlog cannot starve the others. The next poll continues.
+const MAX_REQUESTS_PER_POLL: usize = 50;
+
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct PollReport {
+    pub inserted: usize,
+    pub gaps: Vec<(u32, u32)>,
+    pub reset: bool,
+    pub caught_up: bool,
+}
+
+pub fn poll_contract(
+    db: &mut Db,
+    rpc: &dyn Rpc,
+    mut health: Health,
+    contract_id: &str,
+    limit: u32,
+    log: &mut dyn FnMut(String),
+) -> Result<PollReport, String> {
+    let mut report = PollReport::default();
+    let Some(mut c) = db.contract(contract_id)? else {
+        return Err(format!("{contract_id} is not tracked"));
+    };
+    if !c.active {
+        return Ok(report);
+    }
+    if let Some(s) = c.scanned_through
+        && s > health.latest_ledger.saturating_add(RESET_MARGIN)
+    {
+        let note = format!(
+            "network reset: the node's latest ledger is {}, but this contract was indexed up to {s}",
+            health.latest_ledger
+        );
+        log(format!("{} ({}): {note}; no longer tracking it", c.name, short(&c.contract_id)));
+        db.set_inactive(&c.contract_id, &note)?;
+        report.reset = true;
+        return Ok(report);
+    }
+    let decls = spec::events_from_section(c.spec.as_deref());
+
+    for _ in 0..MAX_REQUESTS_PER_POLL {
+        let (pos, pos_ledger) = match (&c.cursor, c.start_ledger) {
+            (Some(cur), _) => match cursor_ledger(cur) {
+                Some(l) => (Position::Cursor(cur.clone()), l),
+                None => return Err(format!("stored cursor {cur:?} is not a valid event id")),
+            },
+            (None, Some(s)) => (Position::StartLedger(s), s),
+            (None, None) => {
+                let s = health.oldest_ledger;
+                c.start_ledger = Some(s);
+                db.set_position(&c.contract_id, Some(s), None)?;
+                (Position::StartLedger(s), s)
+            }
+        };
+
+        if pos_ledger < health.oldest_ledger {
+            let (from, to) = (pos_ledger, health.oldest_ledger - 1);
+            let reason = format!(
+                "the RPC node no longer holds ledgers {from}-{to}, so events in them were not indexed"
+            );
+            log(format!("WARNING {} ({}): {reason}", c.name, short(&c.contract_id)));
+            db.record_gap(&c.contract_id, from, to, &reason)?;
+            report.gaps.push((from, to));
+            c.cursor = None;
+            c.start_ledger = Some(health.oldest_ledger);
+            db.set_position(&c.contract_id, c.start_ledger, None)?;
+            continue;
+        }
+        if matches!(pos, Position::StartLedger(_)) && pos_ledger > health.latest_ledger {
+            report.caught_up = true;
+            break;
+        }
+
+        let page = match rpc.get_events(&c.contract_id, &pos, limit) {
+            Ok(p) => p,
+            Err(RpcError::OutOfRange(msg)) => {
+                // The node's range moved since we last asked; refresh it and
+                // let the checks above handle the new position.
+                let fresh = rpc.health().map_err(|e| e.to_string())?;
+                if fresh.oldest_ledger <= pos_ledger && pos_ledger <= fresh.latest_ledger {
+                    return Err(format!("getEvents rejected ledger {pos_ledger}: {msg}"));
+                }
+                health = fresh;
+                continue;
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        if let Some(o) = page.oldest_ledger {
+            health.oldest_ledger = o;
+        }
+        health.latest_ledger = page.latest_ledger;
+
+        let stored: Vec<StoredEvent> = page.events.iter().map(|ev| to_stored(&c.contract_id, ev, &decls)).collect();
+        let full = page.events.len() as u32 >= limit;
+        let window_end = if full {
+            None
+        } else {
+            // The window's last ledger; if a provider omits the cursor, fall
+            // back to the most this request could have covered.
+            Some(
+                cursor_ledger(&page.cursor)
+                    .unwrap_or_else(|| pos_ledger.saturating_add(9_999).min(page.latest_ledger)),
+            )
+        };
+        match window_end {
+            None => {
+                let last = page.events.last().expect("a full page has events");
+                c.cursor = Some(if page.cursor.is_empty() { last.id.clone() } else { page.cursor.clone() });
+                c.scanned_through = Some(last.ledger.saturating_sub(1)).max(c.scanned_through);
+            }
+            Some(end) => {
+                c.cursor = None;
+                c.start_ledger = Some(end + 1);
+                c.scanned_through = Some(end).max(c.scanned_through);
+            }
+        }
+        report.inserted += db.save_page(&c.contract_id, &stored, c.start_ledger, c.cursor.as_deref(), c.scanned_through)?;
+        if let Some(end) = window_end
+            && end >= page.latest_ledger
+        {
+            report.caught_up = true;
+            break;
+        }
+    }
+    Ok(report)
+}
+
+pub fn to_stored(contract_id: &str, ev: &RawEvent, decls: &[stellar_xdr::ScSpecEventV0]) -> StoredEvent {
+    let topics: Vec<Option<ScVal>> = ev.topic.iter().map(|t| ScVal::from_xdr_base64(t, Limits::none()).ok()).collect();
+    let data = ScVal::from_xdr_base64(&ev.value, Limits::none()).ok();
+    let topics_json = Value::Array(
+        topics
+            .iter()
+            .zip(&ev.topic)
+            .map(|(t, raw)| t.as_ref().map(to_json).unwrap_or_else(|| json!({ "undecodable": raw })))
+            .collect(),
+    );
+    let data_json = data.as_ref().map(to_json).unwrap_or_else(|| json!({ "undecodable": ev.value }));
+    let decoded = match (topics.iter().cloned().collect::<Option<Vec<_>>>(), &data) {
+        (Some(t), Some(d)) => decode(decls, &t, d),
+        _ => None,
+    };
+    StoredEvent {
+        contract_id: contract_id.to_string(),
+        id: ev.id.clone(),
+        ledger: ev.ledger,
+        ledger_closed_at: ev.ledger_closed_at.clone(),
+        tx_hash: ev.tx_hash.clone(),
+        successful: ev.in_successful_contract_call,
+        name: decoded.as_ref().map(|d| d.name.clone()),
+        fields: decoded.map(|d| Value::Object(d.fields)),
+        topics: topics_json,
+        data: data_json,
+        topics_xdr: ev.topic.clone(),
+        value_xdr: ev.value.clone(),
+    }
+}
+
+pub fn short(id: &str) -> String {
+    if id.len() > 10 { format!("{}…{}", &id[..5], &id[id.len() - 4..]) } else { id.to_string() }
+}
+
+/// Polls every active contract, asking each RPC node for its ledger range
+/// once per round.
+pub fn poll_all(
+    db: &mut Db,
+    rpc_for: &dyn Fn(&str) -> Box<dyn Rpc>,
+    limit: u32,
+    log: &mut dyn FnMut(String),
+) -> Result<Vec<(ContractRow, Result<PollReport, String>)>, String> {
+    let contracts = db.contracts(true)?;
+    let mut out = Vec::new();
+    let mut healths: std::collections::HashMap<String, Result<Health, String>> = Default::default();
+    for c in contracts {
+        let rpc = rpc_for(&c.rpc_url);
+        let health = healths
+            .entry(c.rpc_url.clone())
+            .or_insert_with(|| rpc.health().map_err(|e| e.to_string()))
+            .clone();
+        let result = match health {
+            Ok(h) => poll_contract(db, rpc.as_ref(), h, &c.contract_id, limit, log),
+            Err(e) => Err(e),
+        };
+        out.push((c, result));
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::decode::tests::{addr, i128v, sym, transfer_decl};
+    use crate::rpc::EventsPage;
+    use std::cell::RefCell;
+    use stellar_xdr::{ScSpecEntry, WriteXdr};
+
+    pub const CID: &str = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM";
+
+    fn toid(ledger: u32, tx: u32, op: u32) -> i64 {
+        (i64::from(ledger) << 32) | (i64::from(tx) << 12) | i64::from(op)
+    }
+
+    pub fn event_id(ledger: u32, tx: u32, n: u32) -> String {
+        format!("{:019}-{:010}", toid(ledger, tx, 0), n)
+    }
+
+    pub fn transfer_event(ledger: u32, tx: u32, amount: i64) -> RawEvent {
+        RawEvent {
+            id: event_id(ledger, tx, 0),
+            ledger,
+            ledger_closed_at: "2026-12-11T00:00:00Z".into(),
+            tx_hash: format!("{ledger:064x}"),
+            in_successful_contract_call: true,
+            topic: vec![sym("transfer"), addr(1), addr(2)]
+                .iter()
+                .map(|t| t.to_xdr_base64(Limits::none()).unwrap())
+                .collect(),
+            value: i128v(amount).to_xdr_base64(Limits::none()).unwrap(),
+        }
+    }
+
+    /// Behaves like stellar-rpc's getEvents: windows of at most 10,000
+    /// ledgers, the last event's id as cursor on a full page, the end of the
+    /// window as cursor otherwise, and an error (or, with `silent`, an empty
+    /// success) for positions outside the held range.
+    pub struct FakeNode {
+        pub events: Vec<RawEvent>,
+        pub oldest: u32,
+        pub latest: u32,
+        pub silent: bool,
+        pub requests: RefCell<u32>,
+    }
+
+    impl FakeNode {
+        pub fn new(events: Vec<RawEvent>, oldest: u32, latest: u32) -> Self {
+            let mut events = events;
+            events.sort_by(|a, b| a.id.cmp(&b.id));
+            FakeNode { events, oldest, latest, silent: false, requests: RefCell::new(0) }
+        }
+    }
+
+    impl Rpc for FakeNode {
+        fn health(&self) -> Result<Health, RpcError> {
+            Ok(Health { oldest_ledger: self.oldest, latest_ledger: self.latest })
+        }
+
+        fn get_events(&self, _c: &str, pos: &Position, limit: u32) -> Result<EventsPage, RpcError> {
+            *self.requests.borrow_mut() += 1;
+            let (start_ledger, after): (u32, Option<&str>) = match pos {
+                Position::StartLedger(l) => (*l, None),
+                Position::Cursor(c) => (cursor_ledger(c).unwrap(), Some(c.as_str())),
+            };
+            if start_ledger < self.oldest || start_ledger > self.latest {
+                if self.silent {
+                    return Ok(EventsPage { events: vec![], cursor: String::new(), latest_ledger: self.latest, oldest_ledger: None });
+                }
+                return Err(RpcError::OutOfRange(format!(
+                    "startLedger must be within the ledger range: {} - {}",
+                    self.oldest, self.latest
+                )));
+            }
+            let end = (start_ledger + 10_000).min(self.latest + 1);
+            let results: Vec<RawEvent> = self
+                .events
+                .iter()
+                .filter(|e| e.ledger >= start_ledger && e.ledger < end && after.is_none_or(|a| e.id.as_str() > a))
+                .take(limit as usize)
+                .cloned()
+                .collect();
+            let cursor = if results.len() as u32 == limit {
+                results.last().unwrap().id.clone()
+            } else {
+                format!("{:019}-{:010}", toid(end - 1, 0xFFFFF, 0xFFF), u32::MAX)
+            };
+            Ok(EventsPage { events: results, cursor, latest_ledger: self.latest, oldest_ledger: Some(self.oldest) })
+        }
+    }
+
+    pub fn track(db: &Db, start: Option<u32>) {
+        let spec = ScSpecEntry::EventV0(transfer_decl()).to_xdr(Limits::none()).unwrap();
+        db.upsert_contract(&ContractRow {
+            contract_id: CID.into(),
+            name: "token".into(),
+            env: "testnet".into(),
+            rpc_url: "fake".into(),
+            network_passphrase: "Test SDF Network ; September 2015".into(),
+            wasm_hash: None,
+            spec: Some(spec),
+            start_ledger: start,
+            cursor: None,
+            scanned_through: None,
+            active: true,
+            note: None,
+        })
+        .unwrap();
+    }
+
+    fn poll(db: &mut Db, node: &FakeNode, limit: u32) -> PollReport {
+        let mut logs = Vec::new();
+        poll_contract(db, node, node.health().unwrap(), CID, limit, &mut |l| logs.push(l)).unwrap()
+    }
+
+    fn all(db: &Db) -> Vec<StoredEvent> {
+        db.events(&crate::db::EventQuery { contract_ids: vec![CID.into()], limit: 100_000, ..Default::default() })
+            .unwrap()
+    }
+
+    #[test]
+    fn indexes_every_event_across_windows_and_pages() {
+        // 3 windows of ledgers, and a ledger with more events than a page.
+        let mut evs: Vec<RawEvent> = (0..30).map(|i| transfer_event(1_000 + i * 1_000, 1, i as i64)).collect();
+        evs.extend((0..7).map(|tx| transfer_event(12_345, tx + 2, 100)));
+        let node = FakeNode::new(evs, 500, 32_000);
+        let mut db = Db::memory();
+        track(&db, Some(900));
+        let r = poll(&mut db, &node, 3);
+        assert!(r.caught_up, "{r:?}");
+        assert_eq!(r.inserted, 37);
+        assert!(r.gaps.is_empty());
+        let stored = all(&db);
+        assert_eq!(stored.len(), 37);
+        assert_eq!(stored[0].name.as_deref(), Some("Transfer"));
+        assert_eq!(stored[0].fields.as_ref().unwrap()["amount"], json!("0"));
+        let c = db.contract(CID).unwrap().unwrap();
+        assert_eq!(c.scanned_through, Some(32_000));
+        assert_eq!(c.start_ledger, Some(32_001));
+    }
+
+    #[test]
+    fn resumes_after_restart_without_duplicates_or_misses() {
+        let mut node = FakeNode::new((0..5).map(|i| transfer_event(100 + i, 1, 1)).collect(), 50, 104);
+        let mut db = Db::memory();
+        track(&db, Some(100));
+        assert_eq!(poll(&mut db, &node, 1000).inserted, 5);
+        // New ledgers close while we are "down"; polling again picks up only those.
+        node.events.extend((0..3).map(|i| transfer_event(105 + i, 1, 2)));
+        node.latest = 120;
+        let r = poll(&mut db, &node, 1000);
+        assert_eq!(r.inserted, 3);
+        assert_eq!(all(&db).len(), 8);
+        // Nothing new: no inserts, still caught up.
+        let r = poll(&mut db, &node, 1000);
+        assert_eq!((r.inserted, r.caught_up), (0, true));
+    }
+
+    #[test]
+    fn records_a_gap_when_history_fell_out_of_retention() {
+        let node = FakeNode::new(
+            vec![transfer_event(150, 1, 1), transfer_event(300, 1, 2), transfer_event(400, 1, 3)],
+            250,
+            500,
+        );
+        let mut db = Db::memory();
+        track(&db, Some(100));
+        let r = poll(&mut db, &node, 1000);
+        assert_eq!(r.gaps, vec![(100, 249)]);
+        assert_eq!(r.inserted, 2);
+        let gaps = db.gaps(CID).unwrap();
+        assert_eq!((gaps[0].from_ledger, gaps[0].to_ledger), (100, 249));
+    }
+
+    #[test]
+    fn detects_the_gap_even_when_the_node_answers_out_of_range_with_success() {
+        let mut node = FakeNode::new(vec![transfer_event(300, 1, 2)], 250, 500);
+        node.silent = true;
+        let mut db = Db::memory();
+        track(&db, Some(100));
+        let r = poll(&mut db, &node, 1000);
+        assert_eq!(r.gaps, vec![(100, 249)]);
+        assert_eq!(r.inserted, 1);
+    }
+
+    #[test]
+    fn a_mid_window_cursor_that_expires_is_a_gap_from_its_ledger() {
+        let evs: Vec<RawEvent> = (0..4).map(|tx| transfer_event(200, tx + 1, 1)).chain([transfer_event(600, 1, 9)]).collect();
+        let mut node = FakeNode::new(evs, 100, 700);
+        let mut db = Db::memory();
+        track(&db, Some(100));
+        // Stop after one full page: leave a cursor inside ledger 200.
+        let mut logs = vec![];
+        let page = node.get_events(CID, &Position::StartLedger(100), 2).unwrap();
+        let stored: Vec<_> = page.events.iter().map(|e| to_stored(CID, e, &[])).collect();
+        db.save_page(CID, &stored, Some(100), Some(&page.cursor), Some(199)).unwrap();
+        // Retention moves past ledger 200 before we poll again.
+        node.oldest = 300;
+        let r = poll_contract(&mut db, &node, node.health().unwrap(), CID, 2, &mut |l| logs.push(l)).unwrap();
+        assert_eq!(r.gaps, vec![(200, 299)]);
+        assert_eq!(r.inserted, 1);
+        assert!(logs.iter().any(|l| l.starts_with("WARNING")));
+    }
+
+    #[test]
+    fn stops_tracking_on_network_reset() {
+        let node = FakeNode::new(vec![], 1, 40);
+        let mut db = Db::memory();
+        track(&db, Some(1));
+        db.save_page(CID, &[], Some(5_001), None, Some(5_000)).unwrap();
+        let r = poll(&mut db, &node, 1000);
+        assert!(r.reset);
+        let c = db.contract(CID).unwrap().unwrap();
+        assert!(!c.active);
+        assert!(c.note.unwrap().starts_with("network reset"));
+        assert_eq!(*node.requests.borrow(), 0);
+    }
+
+    #[test]
+    fn unknown_start_begins_at_oldest_without_a_gap() {
+        let node = FakeNode::new(vec![transfer_event(300, 1, 2)], 250, 500);
+        let mut db = Db::memory();
+        track(&db, None);
+        let r = poll(&mut db, &node, 1000);
+        assert!(r.gaps.is_empty());
+        assert_eq!(r.inserted, 1);
+    }
+
+    #[test]
+    fn undecodable_events_are_kept_raw() {
+        let mut ev = transfer_event(300, 1, 2);
+        ev.topic = vec![sym("other").to_xdr_base64(Limits::none()).unwrap()];
+        let s = to_stored(CID, &ev, &[transfer_decl()]);
+        assert_eq!(s.name, None);
+        assert_eq!(s.topics, json!(["other"]));
+        assert_eq!(s.data, json!("2"));
+    }
+}
