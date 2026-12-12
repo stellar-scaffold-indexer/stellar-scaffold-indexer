@@ -199,10 +199,24 @@ pub fn track_pinned(
     options: &Options,
 ) -> Vec<PinnedOutcome> {
     let rpc = rpc_for(&network.rpc_url);
+    // One contract id is stored once. If several names are pinned to the same
+    // id (the Scaffold template does this with its placeholder id), the first
+    // keeps it; saying so beats letting the last one silently replace it.
+    let mut first_name_of: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
     network
         .pinned
         .iter()
         .map(|p| {
+            if let Some(first) = first_name_of.get(p.contract_id.as_str()) {
+                return PinnedOutcome {
+                    name: p.name.clone(),
+                    result: Ok(vec![format!(
+                        "indexer: {} is pinned to the same contract id as {first}, so it is tracked once, as {first}. Query it as {first:?}",
+                        p.name
+                    )]),
+                };
+            }
+            first_name_of.insert(&p.contract_id, &p.name);
             let target = Target {
                 contract_id: p.contract_id.clone(),
                 name: p.name.clone(),
@@ -546,6 +560,58 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|l| l.contains("continuing where it left off"))
+        );
+    }
+
+    #[test]
+    fn two_names_pinned_to_one_contract_id_track_it_once_under_the_first_name() {
+        use crate::indexer::tests::Shared;
+        use crate::scaffold::Pinned;
+        let node = std::rc::Rc::new(node_with_code(Some(ContractCode::Wasm(
+            wasm_with_transfer_spec(),
+        ))));
+        let db = Db::memory();
+        let shared = node.clone();
+        let rpc_for = move |_: &str| -> Box<dyn Rpc> { Box::new(Shared(shared.clone())) };
+        let network = Resolved {
+            network: "testnet".into(),
+            rpc_url: "fake".into(),
+            passphrase: "Test SDF Network ; September 2015".into(),
+            headers: vec![],
+            pinned: vec![
+                Pinned {
+                    name: "first".into(),
+                    contract_id: CID.into(),
+                },
+                Pinned {
+                    name: "second".into(),
+                    contract_id: CID.into(),
+                },
+            ],
+        };
+        let options = Options {
+            project_root: project("same-id"),
+            ..Default::default()
+        };
+
+        let outcomes = track_pinned(&db, &rpc_for, &network, &options);
+        assert_eq!(outcomes.len(), 2);
+        assert!(outcomes.iter().all(|o| o.result.is_ok()));
+        let note = outcomes[1].result.as_ref().unwrap().join(" ");
+        assert!(note.contains("same contract id as first"), "{note}");
+        // The id belongs to the first name, and only its client was written.
+        assert_eq!(db.contract(CID).unwrap().unwrap().name, "first");
+        assert!(
+            options
+                .project_root
+                .join("app-lib/indexer/first.ts")
+                .is_file()
+        );
+        assert!(
+            !options
+                .project_root
+                .join("app-lib/indexer/second.ts")
+                .exists()
         );
     }
 
