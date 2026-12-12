@@ -105,6 +105,9 @@ const MAX_DELAY: Duration = Duration::from_secs(60);
 
 pub struct HttpRpc {
     url: String,
+    /// Sent with every request (an API key, for instance). Never logged,
+    /// never part of an error message.
+    headers: Vec<(String, String)>,
     agent: ureq::Agent,
     base_delay: Duration,
     max_delay: Duration,
@@ -130,7 +133,13 @@ impl HttpRpc {
             .http_status_as_error(false)
             .build()
             .into();
-        HttpRpc { url: url.to_string(), agent, base_delay, max_delay }
+        HttpRpc { url: url.to_string(), headers: Vec::new(), agent, base_delay, max_delay }
+    }
+
+    /// The same client, sending these headers with every request.
+    pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
+        self.headers = headers;
+        self
     }
 
     fn call(&self, method: &str, params: Value) -> Result<Value, RpcError> {
@@ -151,11 +160,22 @@ impl HttpRpc {
     }
 
     fn once(&self, method: &str, body: &Value) -> Attempt {
-        let mut resp = match self.agent.post(&self.url).send_json(body) {
+        let mut request = self.agent.post(&self.url);
+        for (name, value) in &self.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        let mut resp = match request.send_json(body) {
             Ok(r) => r,
-            // A malformed URL will not get better by waiting.
-            Err(e @ (ureq::Error::BadUri(_) | ureq::Error::Http(_))) => {
+            // A malformed URL or header will not get better by waiting. The
+            // message never includes the header values.
+            Err(ureq::Error::BadUri(e)) => {
                 return Attempt::Done(Err(RpcError::Other(format!("{method} to {}: {e}", self.url))));
+            }
+            Err(ureq::Error::Http(_)) => {
+                return Attempt::Done(Err(RpcError::Other(format!(
+                    "{method} to {}: the request is not valid (check the RPC headers in the Scaffold config)",
+                    self.url
+                ))));
             }
             // Connection refused, DNS, timeout, reset: the node may be restarting.
             Err(e) => return Attempt::Retry { why: e.to_string(), retry_after: None },
@@ -403,6 +423,51 @@ mod tests {
         ]);
         assert_eq!(quick(&url).contract_code(SOME_CONTRACT).unwrap(), ContractCode::Wasm(wasm));
         assert_eq!(seen.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// A one-request server that returns the request's header lines.
+    fn capturing_server(response: String) -> (String, std::sync::mpsc::Receiver<Vec<String>>) {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else { return };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let (mut lines, mut content_length) = (Vec::new(), 0usize);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    content_length = v.trim().parse().unwrap_or(0);
+                }
+                lines.push(line.trim_end().to_string());
+            }
+            let mut body = vec![0u8; content_length];
+            let _ = reader.read_exact(&mut body);
+            let _ = tx.send(lines);
+            let _ = stream.write_all(response.as_bytes());
+        });
+        (url, rx)
+    }
+
+    #[test]
+    fn configured_headers_are_sent_with_the_request() {
+        let (url, seen) = capturing_server(http("200 OK", "Content-Type: application/json\r\n", HEALTH_OK));
+        let rpc = quick(&url).with_headers(vec![("Authorization".into(), "Bearer s3cret".into())]);
+        rpc.health().unwrap();
+        let lines = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(lines.iter().any(|l| l.eq_ignore_ascii_case("authorization: Bearer s3cret")), "{lines:?}");
+    }
+
+    #[test]
+    fn a_header_the_http_library_rejects_is_reported_without_its_value() {
+        let rpc = quick("http://127.0.0.1:9").with_headers(vec![("Bad Name".into(), "very-secret-value".into())]);
+        let err = rpc.health().unwrap_err().to_string();
+        assert!(err.contains("RPC headers"), "{err}");
+        assert!(!err.contains("very-secret-value"), "{err}");
     }
 
     #[test]
