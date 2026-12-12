@@ -76,6 +76,13 @@ enum Command {
     },
     /// Poll once, then exit.
     Sync {
+        /// Track the contracts pinned by id in scaffold.yml first, and use the
+        /// RPC headers from the Scaffold config (an API key, say) when polling.
+        #[arg(long)]
+        from_scaffold: bool,
+        /// With --from-scaffold: the Scaffold network to read (default: what Scaffold builds for).
+        #[arg(long, requires = "from_scaffold")]
+        network: Option<String>,
         #[command(flatten)]
         loc: Location,
     },
@@ -146,8 +153,24 @@ fn main() -> ExitCode {
     }
 }
 
-fn rpc_for(url: &str) -> Box<dyn Rpc> {
-    Box::new(HttpRpc::new(url))
+/// Builds the RPC client for a node URL. Headers from the Scaffold config
+/// (read when `--from-scaffold` is used) go only to the URL they belong to,
+/// so a contract on another network never receives them.
+struct Auth {
+    rpc_url: String,
+    headers: Vec<(String, String)>,
+}
+
+fn rpc_with(auth: Option<&Auth>) -> impl Fn(&str) -> Box<dyn Rpc> + '_ {
+    move |url: &str| Box::new(HttpRpc::new(url).with_headers(headers_for(auth, url)))
+}
+
+/// The headers that may be sent to `url`: only those of the network they were read for.
+fn headers_for(auth: Option<&Auth>, url: &str) -> Vec<(String, String)> {
+    match auth {
+        Some(a) if a.rpc_url == url => a.headers.clone(),
+        _ => Vec::new(),
+    }
 }
 
 fn run(cli: Cli) -> Result<(), String> {
@@ -166,9 +189,10 @@ fn run(cli: Cli) -> Result<(), String> {
             let mut sink = String::new();
             let _ = std::io::stdin().read_to_string(&mut sink);
         }
-        Command::Sync { loc } => {
+        Command::Sync { loc, from_scaffold, network } => {
             let mut db = Db::open(&loc.db_path())?;
-            let failed = sync_once(&mut db, &mut Reporter::default());
+            let auth = if from_scaffold { prepare_from_scaffold(&db, &loc.project, network.as_deref(), None, hooks::DEFAULT_PORT) } else { None };
+            let failed = sync_once(&mut db, &mut Reporter::default(), &rpc_with(auth.as_ref()));
             if failed > 0 {
                 return Err(format!("{failed} contract(s) could not be polled; `status` shows why"));
             }
@@ -177,11 +201,10 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Track { loc, contract_id, name, from_scaffold, network, env, rpc_url, passphrase, from_ledger, wasm, port } => {
             let db = Db::open(&loc.db_path())?;
             if from_scaffold {
-                let failed = track_from_scaffold(&db, &loc.project, network.as_deref(), from_ledger, port);
-                if failed > 0 {
-                    return Err(format!("{failed} pinned contract(s) could not be tracked"));
-                }
-                return Ok(());
+                return match track_from_scaffold(&db, &loc.project, network.as_deref(), from_ledger, port) {
+                    (_, 0) => Ok(()),
+                    (_, failed) => Err(format!("{failed} pinned contract(s) could not be tracked")),
+                };
             }
             let network = network.unwrap_or_else(|| "testnet".into());
             let (rpc_url, network_passphrase) =
@@ -221,10 +244,9 @@ fn run(cli: Cli) -> Result<(), String> {
         Command::Serve { loc, port, interval, from_scaffold, network } => {
             let path = loc.db_path();
             let mut poll_db = Db::open(&path)?;
-            if from_scaffold {
-                // A problem here must not stop contracts that are already tracked.
-                track_from_scaffold(&poll_db, &loc.project, network.as_deref(), None, port);
-            }
+            // A problem reading the Scaffold config must not stop contracts that are already tracked.
+            let auth = if from_scaffold { prepare_from_scaffold(&poll_db, &loc.project, network.as_deref(), None, port) } else { None };
+            let rpc_for = rpc_with(auth.as_ref());
             let http_db = Db::open(&path)?;
             let server = tiny_http::Server::http(("127.0.0.1", port))
                 .map_err(|e| format!("cannot listen on 127.0.0.1:{port}: {e}"))?;
@@ -239,7 +261,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let mut reporter = Reporter { retrying: true, ..Default::default() };
             let mut failed_rounds = 0u32;
             loop {
-                let failed = sync_once(&mut poll_db, &mut reporter);
+                let failed = sync_once(&mut poll_db, &mut reporter, &rpc_for);
                 failed_rounds = if failed > 0 { failed_rounds.saturating_add(1) } else { 0 };
                 std::thread::sleep(next_wait(interval, failed_rounds));
             }
@@ -248,23 +270,36 @@ fn run(cli: Cli) -> Result<(), String> {
     Ok(())
 }
 
+/// Reads the Scaffold network, tracks the contracts it pins, and returns the
+/// RPC credentials for polling. `None` if the config could not be read.
+fn prepare_from_scaffold(db: &Db, project: &std::path::Path, network: Option<&str>, from_ledger: Option<u32>, port: u16) -> Option<Auth> {
+    track_from_scaffold(db, project, network, from_ledger, port).0
+}
+
 /// Tracks the contracts pinned by id on a Scaffold network and prints what
-/// happened. Returns how many failed.
-fn track_from_scaffold(db: &Db, project: &std::path::Path, network: Option<&str>, from_ledger: Option<u32>, port: u16) -> usize {
+/// happened. Returns the RPC credentials (if the config was read) and how
+/// many contracts failed.
+fn track_from_scaffold(db: &Db, project: &std::path::Path, network: Option<&str>, from_ledger: Option<u32>, port: u16) -> (Option<Auth>, usize) {
     let resolved = match scaffold::load(project, network) {
         Ok(r) => r,
         Err(e) => {
             println!("indexer: {e}");
-            return 1;
+            return (None, 1);
         }
     };
+    let auth = Auth { rpc_url: resolved.rpc_url.clone(), headers: resolved.headers.clone() };
+    if !auth.headers.is_empty() {
+        let names: Vec<&str> = auth.headers.iter().map(|(k, _)| k.as_str()).collect();
+        println!("indexer: using the RPC header(s) {} from the Scaffold config for {}", names.join(", "), auth.rpc_url);
+    }
     if resolved.pinned.is_empty() {
         println!("indexer: no contracts are pinned by id on the Scaffold network {:?}", resolved.network);
-        return 0;
+        return (Some(auth), 0);
     }
     let options = track::Options { from_ledger, project_root: project.to_path_buf(), port: Some(port), ..Default::default() };
     let mut failed = 0;
-    for outcome in track::track_pinned(db, &rpc_for, &resolved, &options) {
+    let outcomes = track::track_pinned(db, &rpc_with(Some(&auth)), &resolved, &options);
+    for outcome in outcomes {
         match outcome.result {
             Ok(lines) => lines.iter().for_each(|l| println!("{l}")),
             Err(e) => {
@@ -273,14 +308,14 @@ fn track_from_scaffold(db: &Db, project: &std::path::Path, network: Option<&str>
             }
         }
     }
-    failed
+    (Some(auth), failed)
 }
 
 /// Polls every tracked contract once and prints what changed. Returns how
 /// many contracts could not be polled.
-fn sync_once(db: &mut Db, reporter: &mut Reporter) -> usize {
+fn sync_once(db: &mut Db, reporter: &mut Reporter, rpc_for: &dyn Fn(&str) -> Box<dyn Rpc>) -> usize {
     let mut log = |l: String| println!("indexer: {l}");
-    match poll_all(db, &rpc_for, PAGE_LIMIT, &mut log) {
+    match poll_all(db, rpc_for, PAGE_LIMIT, &mut log) {
         Ok(results) => {
             let mut failed = 0;
             for (c, r) in &results {
@@ -387,6 +422,17 @@ mod tests {
         assert!(r.line(&c, &ok(3)).unwrap().contains("+3 events"));
         // The same error after recovery is reported again.
         assert!(r.line(&c, &down).is_some());
+    }
+
+    #[test]
+    fn rpc_headers_go_only_to_the_node_they_were_configured_for() {
+        let auth = Auth {
+            rpc_url: "https://mainnet.example/rpc".into(),
+            headers: vec![("Authorization".into(), "Bearer k".into())],
+        };
+        assert_eq!(headers_for(Some(&auth), "https://mainnet.example/rpc").len(), 1);
+        assert!(headers_for(Some(&auth), "https://soroban-testnet.stellar.org").is_empty());
+        assert!(headers_for(None, "https://mainnet.example/rpc").is_empty());
     }
 
     #[test]

@@ -80,6 +80,7 @@ Add `.scaffold-indexer/` to `.gitignore`.
 | --- | --- |
 | `serve [--port 8787] [--interval 5]` | Poll every tracked contract and serve the HTTP API on `127.0.0.1`. |
 | `sync` | Poll once and exit. |
+| `serve --from-scaffold` / `sync --from-scaffold` `[--network N]` | First track the contracts pinned in `scaffold.yml`, and poll with the RPC headers from the Scaffold config (see below). |
 | `status` | Tracked contracts, event counts, how far each is scanned, and gaps. |
 | `track <contract-id> --name N [--network testnet] [--from-ledger L] [--wasm file]` | Start indexing a contract Scaffold fires no hook for (see below). |
 | `rescan <name-or-id> --from-ledger N` | Scan a contract again from ledger `N` (stored events are kept; duplicates are ignored). |
@@ -100,7 +101,14 @@ The event declarations are read from the contract's code on the RPC node, the sa
 - `testnet` and `local` have default RPC URLs. `mainnet` and `futurenet` need `--rpc-url` (a provider of your choice); any other network name needs `--rpc-url` and `--passphrase`. `--env` sets the label stored for the contract if it should differ from `--network`.
 - If the node no longer holds the contract's code, pass the Wasm yourself with `--wasm path/to/contract.wasm`.
 - A Stellar Asset Contract has no spec: it is tracked, and its events are stored undecoded (raw topics and data stay queryable).
+- `track --from-scaffold [--network N]` registers every contract pinned by `id` on that Scaffold network in one go. It asks `stellar-scaffold config show --json` for the resolved configuration, so `scaffold.yml` is never parsed here and the Scaffold CLI must be on your `PATH`. Without `--network` it uses the network Scaffold would build for (`STELLAR_NETWORK`, then `stellar network use`, then `local`).
 - Running `track` again for the same id updates its name and network and keeps its progress, unless you pass `--from-ledger`.
+
+## RPC providers that need an API key
+
+If the `rpc-headers` of your Scaffold network carry a key (for example `Authorization: Bearer ${env.RPC_TOKEN}`), start with `serve --from-scaffold` or `sync --from-scaffold`. The headers are read from Scaffold each time the command starts, sent only to that network's RPC URL, and never written to the database or the log (only the header names are printed). Without the flag nothing is sent.
+
+Limit: Scaffold does not pass `rpc-headers` to extension hooks, so a deploy hook on an authenticated network cannot read the node's Wasm itself. Run `track --from-scaffold` (or `serve --from-scaffold`) after the build to register pinned contracts, and use the testnet's public RPC or `--wasm` for the rest.
 
 ## HTTP API
 
