@@ -68,6 +68,9 @@ const MIGRATIONS: &[Migration] = &[
              ALTER TABLE contracts ADD COLUMN node_latest_ledger INTEGER;",
         )
     },
+    // 3: versions before 0.2.1 stored poll errors that could contain the RPC
+    // URL, API key included. Drop them; the next poll records a clean one.
+    |c| c.execute_batch("UPDATE contracts SET last_error = NULL;"),
 ];
 
 /// Brings a database up to the newest schema. Each step runs in its own
@@ -707,6 +710,39 @@ mod tests {
         assert_eq!(
             db.poll_status("C1").unwrap().last_error.as_deref(),
             Some("boom")
+        );
+    }
+
+    #[test]
+    fn errors_stored_by_older_versions_are_dropped_because_they_may_hold_a_key() {
+        let path = temp_db("v2-to-v3");
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(SCHEMA_V1).unwrap();
+            c.execute_batch(
+                "ALTER TABLE contracts ADD COLUMN last_poll_at INTEGER;
+                 ALTER TABLE contracts ADD COLUMN last_ok_at INTEGER;
+                 ALTER TABLE contracts ADD COLUMN last_error TEXT;
+                 ALTER TABLE contracts ADD COLUMN node_latest_ledger INTEGER;",
+            )
+            .unwrap();
+            c.pragma_update(None, "user_version", 2i64).unwrap();
+            c.execute(
+                "INSERT INTO contracts (contract_id, name, env, rpc_url, network_passphrase, active, registered_at, updated_at, last_poll_at, last_error) \
+                 VALUES ('C1', 'token', 'testnet', 'https://rpc.example/v1/KEY', 'p', 1, 1, 1, 5, \
+                         'getHealth to https://rpc.example/v1/KEY?apikey=SECRET: refused')",
+                [],
+            )
+            .unwrap();
+        }
+        let db = Db::open(&path).unwrap();
+        let status = db.poll_status("C1").unwrap();
+        assert_eq!(status.last_error, None);
+        // Everything else about the contract is untouched.
+        assert_eq!(status.last_poll_at, Some(5));
+        assert_eq!(
+            db.contract("C1").unwrap().unwrap().rpc_url,
+            "https://rpc.example/v1/KEY"
         );
     }
 
