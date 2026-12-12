@@ -107,14 +107,23 @@ pub fn load(project: &Path, network: Option<&str>) -> Result<Resolved, String> {
         }
     })?;
     if !out.status.success() {
-        let why = String::from_utf8_lossy(&out.stderr);
-        return Err(format!(
-            "`stellar-scaffold config show` failed in {}: {}",
-            project.display(),
-            why.trim()
+        return Err(failure_message(
+            project,
+            &String::from_utf8_lossy(&out.stderr),
         ));
     }
     parse(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The error for a failed `config show`. Scaffold's own text may repeat the
+/// RPC URL, key included, so any URL in it is shown without credentials,
+/// path or query.
+fn failure_message(project: &Path, stderr: &str) -> String {
+    format!(
+        "`stellar-scaffold config show` failed in {}: {}",
+        project.display(),
+        crate::redact::in_text(stderr).trim()
+    )
 }
 
 #[cfg(test)]
@@ -165,6 +174,19 @@ mod tests {
                 name: "pinned-token".into(),
                 contract_id: "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC".into()
             }]
+        );
+    }
+
+    #[test]
+    fn a_failure_from_scaffold_does_not_repeat_the_urls_key() {
+        let msg = failure_message(
+            Path::new("proj"),
+            "Error: cannot reach https://rpc.example/v1/PATHKEY123?apikey=QUERYKEY456\n",
+        );
+        assert!(msg.contains("https://rpc.example/…?…"), "{msg}");
+        assert!(
+            !msg.contains("PATHKEY123") && !msg.contains("QUERYKEY456"),
+            "{msg}"
         );
     }
 

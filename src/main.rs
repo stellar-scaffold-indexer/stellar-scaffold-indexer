@@ -354,6 +354,20 @@ fn run(cli: Cli) -> Result<(), String> {
     Ok(())
 }
 
+/// What is printed when RPC headers are in use: their names (never their
+/// values) and the node's address without credentials, path or query.
+fn header_notice(auth: &Auth) -> Option<String> {
+    if auth.headers.is_empty() {
+        return None;
+    }
+    let names: Vec<&str> = auth.headers.iter().map(|(k, _)| k.as_str()).collect();
+    Some(format!(
+        "indexer: using the RPC header(s) {} from the Scaffold config for {}",
+        names.join(", "),
+        redact::url(&auth.rpc_url)
+    ))
+}
+
 /// Reads the Scaffold network, tracks the contracts it pins, and returns the
 /// RPC credentials for polling. `None` if the config could not be read.
 fn prepare_from_scaffold(
@@ -387,13 +401,8 @@ fn track_from_scaffold(
         rpc_url: resolved.rpc_url.clone(),
         headers: resolved.headers.clone(),
     };
-    if !auth.headers.is_empty() {
-        let names: Vec<&str> = auth.headers.iter().map(|(k, _)| k.as_str()).collect();
-        println!(
-            "indexer: using the RPC header(s) {} from the Scaffold config for {}",
-            names.join(", "),
-            auth.rpc_url
-        );
+    if let Some(line) = header_notice(&auth) {
+        println!("{line}");
     }
     if resolved.pinned.is_empty() {
         println!(
@@ -609,6 +618,27 @@ mod tests {
         assert!(r.line(&c, &ok(3)).unwrap().contains("+3 events"));
         // The same error after recovery is reported again.
         assert!(r.line(&c, &down).is_some());
+    }
+
+    #[test]
+    fn the_header_notice_names_the_headers_but_not_their_values_or_the_urls_key() {
+        let auth = Auth {
+            rpc_url: "https://rpc.example/v1/PATHKEY123?apikey=QUERYKEY456".into(),
+            headers: vec![("Authorization".into(), "Bearer HEADERVALUE789".into())],
+        };
+        let line = header_notice(&auth).unwrap();
+        assert_eq!(
+            line,
+            "indexer: using the RPC header(s) Authorization from the Scaffold config for https://rpc.example/…?…"
+        );
+        for secret in ["PATHKEY123", "QUERYKEY456", "HEADERVALUE789"] {
+            assert!(!line.contains(secret), "{secret} leaked: {line}");
+        }
+        let none = Auth {
+            rpc_url: auth.rpc_url.clone(),
+            headers: vec![],
+        };
+        assert!(header_notice(&none).is_none());
     }
 
     #[test]
