@@ -23,7 +23,7 @@ This extension does that job once, inside the Scaffold build:
 cargo install --git https://github.com/stellar-scaffold-indexer/stellar-scaffold-indexer
 ```
 
-This puts `stellar-scaffold-indexer` on your `PATH`, where Scaffold finds it.
+This puts `stellar-scaffold-indexer` on your `PATH`, where Scaffold finds it. It compiles from source, which took about 5.5 minutes on a modest machine (Linux, 2 build jobs).
 
 ## Use
 
@@ -49,10 +49,10 @@ This puts `stellar-scaffold-indexer` on your `PATH`, where Scaffold finds it.
    stellar-scaffold-indexer serve
    ```
 
-4. Query from the frontend:
+4. Query from the frontend. The generated file is plain TypeScript in `app-lib/indexer/`. In a fresh Scaffold app that folder is not exported by `app-lib`'s `package.json`, so either import it by relative path (`../../../app-lib/indexer/guess-the-number` from `templates/react/src`) or add one line to the `exports` of `app-lib/package.json`: `"./indexer/*": "./indexer/*.ts"`. With that line, this type-checks in the React template:
 
    ```ts
-   import { guessTheNumberEvents } from "../app-lib/indexer/guess-the-number";
+   import { guessTheNumberEvents } from "@stellar-scaffold/app-lib/indexer/guess-the-number";
 
    const events = guessTheNumberEvents();
    const { events: guesses, next } = await events.listByName("Guessed", { order: "desc", limit: 20 });
@@ -61,6 +61,8 @@ This puts `stellar-scaffold-indexer` on your `PATH`, where Scaffold finds it.
    const [status] = await events.status();
    if (status.gaps.length) console.warn("history is incomplete", status.gaps);
    ```
+
+   Only events the contract declares are indexed. The `guess-the-number` contract in a fresh `stellar-scaffold init` app declares none (the `Guessed` event above is one you add with `#[contractevent]`), so out of the box the indexer reports "0 event declarations" and stores nothing.
 
 ## Configuration
 
