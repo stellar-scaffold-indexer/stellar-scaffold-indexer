@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Security fixes.
+
+- The API no longer answers `Access-Control-Allow-Origin: *`. It refuses requests whose `Host` is not localhost on its port (DNS rebinding) and echoes only local or `--allow-origin` origins. New option `serve --allow-origin`. A page that was served from a non-local hostname, such as a Codespaces URL, is now refused.
+- RPC URLs are never printed with their path, query or credentials, in error messages, `status`, `/status`, the startup notice or Scaffold's error output.
+- Database schema 3 clears poll errors stored by earlier versions, which could contain an RPC URL with a key. A database upgraded to schema 3 cannot be opened by 0.2.0.
+
 ## 0.2.0
 
 Fixes found by auditing 0.1.0 file by file, plus the ability to track contracts Scaffold does not deploy.

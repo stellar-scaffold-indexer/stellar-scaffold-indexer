@@ -10,7 +10,8 @@ This is a small, volunteer-run project. I will try to acknowledge a report withi
 
 The indexer is a development tool and is designed to run on your own machine:
 
-- The HTTP API binds to `127.0.0.1` only and has no authentication. It answers with `Access-Control-Allow-Origin: *` so a frontend on another local port can read it. Any web page you open can therefore also read it while it runs. Do not put secrets in contract events you would not show in a browser, and do not expose the port beyond localhost.
+- The HTTP API binds to `127.0.0.1` only and has no authentication. It refuses requests whose `Host` is not localhost on its own port (against DNS rebinding) and only lets pages from localhost origins, or origins you list with `--allow-origin`, read its answers. A web page on another site cannot read it. Another program on your machine still can, as with any local service, so do not put secrets in contract events, and do not expose the port beyond localhost (for example by forwarding it).
+- RPC URLs: some providers put the API key in the URL. The indexer never prints a URL's path, query or credentials; messages show only the host (`https://rpc.example/…?…`). The full URL is stored in the local database, because polling needs it, so keep `.scaffold-indexer/` out of git and out of backups you share. Prefer `--from-scaffold` with a key in `rpc-headers` over a key in the URL.
 - RPC headers (such as an API key) are read from the Scaffold config each time `serve` or `sync` is started with `--from-scaffold`. They are sent only to that network's RPC URL, and they are not written to the database or the log. A report that shows otherwise is a vulnerability.
 - The database is a plain SQLite file in `.scaffold-indexer/`. It holds public on-chain data and the RPC URLs you used. It does not hold keys.
 

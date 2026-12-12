@@ -78,7 +78,7 @@ Add `.scaffold-indexer/` to `.gitignore`.
 
 | Command | What it does |
 | --- | --- |
-| `serve [--port 8787] [--interval 5]` | Poll every tracked contract and serve the HTTP API on `127.0.0.1`. |
+| `serve [--port 8787] [--interval 5] [--allow-origin ORIGIN]` | Poll every tracked contract and serve the HTTP API on `127.0.0.1`. |
 | `sync` | Poll once and exit. |
 | `serve --from-scaffold` / `sync --from-scaffold` `[--network N]` | First track the contracts pinned in `scaffold.yml`, and poll with the RPC headers from the Scaffold config (see below). |
 | `status` | Tracked contracts, event counts, how far each is scanned, and gaps. |
@@ -112,7 +112,12 @@ Limit: Scaffold does not pass `rpc-headers` to extension hooks, so a deploy hook
 
 ## HTTP API
 
-Localhost only, JSON, CORS open for local dev servers.
+Localhost only, JSON. Who may use it:
+
+- A request must be addressed to `localhost`, `127.0.0.1` or `[::1]` on the server's port (its `Host` header). Anything else gets 403. This is what stops a malicious web page from reaching the API through DNS rebinding.
+- A browser page may read the answers only if its origin is on this machine (`localhost`, `127.0.0.1`, `[::1]` or `*.localhost`, any port, so a Vite or Next dev server works), or if you list it with `serve --allow-origin http://192.168.1.20:5173` (repeatable). The matching origin is echoed in `Access-Control-Allow-Origin`; there is no `*`. Other origins get 403, including `null` (sandboxed pages, `file://`).
+- Requests with no `Origin` header (curl, scripts, the generated client under Node) are answered normally.
+- A frontend served under another hostname (a Codespaces or tunnel URL) is refused, because the Host check also applies to what the browser sends. There is no option to relax that yet.
 
 - `GET /events?contract=<name or id>` with optional `name=<declaration>` (the event struct's name, matched without regard to case), `after=<event id>`, `limit=<1-1000, default 100>`, `order=asc|desc`, `all=true` (include earlier deployments of that name), `env=<network>`. Returns `{ events, next }`; pass `next` as `after` for the next page. If the same contract name is tracked on several networks (for example `local` and `testnet`), the answer is `409` until you pass `env` (the generated client takes it as the `env` option) or use the contract id, so events of different chains are never mixed.
 - `GET /status[?contract=<name or id>]` returns each deployment's progress, event count and gaps, and whether the indexer is healthy: `lastError` (null when the latest poll worked), `lastOkAt` and `lastPollAt` (unix seconds), `nodeLatestLedger` and `lagLedgers` (how far the stored history trails the node). A non-null `lastError`, a growing `lagLedgers` or any entry in `gaps` means the history you are reading may be incomplete or stale.
