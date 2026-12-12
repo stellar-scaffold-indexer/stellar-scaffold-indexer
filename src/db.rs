@@ -1,0 +1,392 @@
+//! SQLite storage: tracked contracts with their scan position, events, and
+//! the gaps the indexer could not fill.
+
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::Value;
+
+const SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS contracts (
+    contract_id        TEXT PRIMARY KEY,
+    name               TEXT NOT NULL,
+    env                TEXT NOT NULL,
+    rpc_url            TEXT NOT NULL,
+    network_passphrase TEXT NOT NULL,
+    wasm_hash          TEXT,
+    spec               BLOB,
+    start_ledger       INTEGER,
+    cursor             TEXT,
+    scanned_through    INTEGER,
+    active             INTEGER NOT NULL DEFAULT 1,
+    note               TEXT,
+    registered_at      INTEGER NOT NULL,
+    updated_at         INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+    contract_id      TEXT NOT NULL,
+    id               TEXT NOT NULL,
+    ledger           INTEGER NOT NULL,
+    ledger_closed_at TEXT NOT NULL,
+    tx_hash          TEXT NOT NULL,
+    successful       INTEGER NOT NULL,
+    name             TEXT,
+    fields           TEXT,
+    topics           TEXT NOT NULL,
+    data             TEXT NOT NULL,
+    topics_xdr       TEXT NOT NULL,
+    value_xdr        TEXT NOT NULL,
+    PRIMARY KEY (contract_id, id)
+);
+CREATE INDEX IF NOT EXISTS events_by_name ON events (contract_id, name, id);
+CREATE TABLE IF NOT EXISTS gaps (
+    contract_id TEXT NOT NULL,
+    from_ledger INTEGER NOT NULL,
+    to_ledger   INTEGER NOT NULL,
+    detected_at INTEGER NOT NULL,
+    reason      TEXT NOT NULL
+);
+"#;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContractRow {
+    pub contract_id: String,
+    pub name: String,
+    pub env: String,
+    pub rpc_url: String,
+    pub network_passphrase: String,
+    pub wasm_hash: Option<String>,
+    pub spec: Option<Vec<u8>>,
+    /// First ledger to scan. `None` means "the oldest ledger the node still
+    /// holds", resolved on the first poll.
+    pub start_ledger: Option<u32>,
+    /// Set only while paging through a window that had more events than one
+    /// page holds.
+    pub cursor: Option<String>,
+    /// Every ledger up to and including this one has been scanned.
+    pub scanned_through: Option<u32>,
+    pub active: bool,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredEvent {
+    pub contract_id: String,
+    pub id: String,
+    pub ledger: u32,
+    pub ledger_closed_at: String,
+    pub tx_hash: String,
+    pub successful: bool,
+    pub name: Option<String>,
+    pub fields: Option<Value>,
+    pub topics: Value,
+    pub data: Value,
+    pub topics_xdr: Vec<String>,
+    pub value_xdr: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Gap {
+    pub from_ledger: u32,
+    pub to_ledger: u32,
+    pub detected_at: u64,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct EventQuery {
+    pub contract_ids: Vec<String>,
+    pub name: Option<String>,
+    pub after: Option<String>,
+    pub descending: bool,
+    pub limit: u32,
+}
+
+pub struct Db {
+    conn: Connection,
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+type R<T> = Result<T, String>;
+
+fn e(err: rusqlite::Error) -> String {
+    format!("database: {err}")
+}
+
+impl Db {
+    pub fn open(path: &Path) -> R<Db> {
+        if let Some(dir) = path.parent()
+            && !dir.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(dir).map_err(|err| format!("create {}: {err}", dir.display()))?;
+        }
+        let conn = Connection::open(path).map_err(e)?;
+        conn.busy_timeout(Duration::from_secs(10)).map_err(e)?;
+        conn.pragma_update(None, "journal_mode", "WAL").map_err(e)?;
+        conn.execute_batch(SCHEMA).map_err(e)?;
+        Ok(Db { conn })
+    }
+
+    #[cfg(test)]
+    pub fn memory() -> Db {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        Db { conn }
+    }
+
+    fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<ContractRow> {
+        Ok(ContractRow {
+            contract_id: r.get(0)?,
+            name: r.get(1)?,
+            env: r.get(2)?,
+            rpc_url: r.get(3)?,
+            network_passphrase: r.get(4)?,
+            wasm_hash: r.get(5)?,
+            spec: r.get(6)?,
+            start_ledger: r.get(7)?,
+            cursor: r.get(8)?,
+            scanned_through: r.get(9)?,
+            active: r.get::<_, i64>(10)? != 0,
+            note: r.get(11)?,
+        })
+    }
+
+    const COLS: &'static str = "contract_id, name, env, rpc_url, network_passphrase, wasm_hash, spec, \
+         start_ledger, cursor, scanned_through, active, note";
+
+    pub fn contract(&self, id: &str) -> R<Option<ContractRow>> {
+        self.conn
+            .query_row(&format!("SELECT {} FROM contracts WHERE contract_id = ?1", Self::COLS), [id], Self::row)
+            .optional()
+            .map_err(e)
+    }
+
+    pub fn contracts(&self, only_active: bool) -> R<Vec<ContractRow>> {
+        let sql = format!(
+            "SELECT {} FROM contracts {} ORDER BY name, registered_at",
+            Self::COLS,
+            if only_active { "WHERE active = 1" } else { "" }
+        );
+        let mut st = self.conn.prepare(&sql).map_err(e)?;
+        st.query_map([], Self::row).map_err(e)?.collect::<Result<_, _>>().map_err(e)
+    }
+
+    pub fn upsert_contract(&self, c: &ContractRow) -> R<()> {
+        let t = now() as i64;
+        self.conn
+            .execute(
+                "INSERT INTO contracts (contract_id, name, env, rpc_url, network_passphrase, wasm_hash, spec, \
+                 start_ledger, cursor, scanned_through, active, note, registered_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?13)
+                 ON CONFLICT (contract_id) DO UPDATE SET
+                   name = ?2, env = ?3, rpc_url = ?4, network_passphrase = ?5, wasm_hash = ?6, spec = ?7,
+                   start_ledger = ?8, cursor = ?9, scanned_through = ?10, active = ?11, note = ?12, updated_at = ?13",
+                params![
+                    c.contract_id,
+                    c.name,
+                    c.env,
+                    c.rpc_url,
+                    c.network_passphrase,
+                    c.wasm_hash,
+                    c.spec,
+                    c.start_ledger,
+                    c.cursor,
+                    c.scanned_through,
+                    c.active as i64,
+                    c.note,
+                    t
+                ],
+            )
+            .map(|_| ())
+            .map_err(e)
+    }
+
+    /// Stops tracking every other active contract with this name on the same
+    /// network (an earlier deployment that a fresh deploy replaced).
+    pub fn retire_others(&self, keep: &ContractRow) -> R<Vec<String>> {
+        let mut st = self
+            .conn
+            .prepare(
+                "SELECT contract_id FROM contracts WHERE active = 1 AND name = ?1 AND env = ?2 \
+                 AND network_passphrase = ?3 AND contract_id <> ?4",
+            )
+            .map_err(e)?;
+        let ids: Vec<String> = st
+            .query_map(params![keep.name, keep.env, keep.network_passphrase, keep.contract_id], |r| r.get(0))
+            .map_err(e)?
+            .collect::<Result<_, _>>()
+            .map_err(e)?;
+        for id in &ids {
+            self.set_inactive(id, &format!("replaced by {}", keep.contract_id))?;
+        }
+        Ok(ids)
+    }
+
+    pub fn set_inactive(&self, id: &str, note: &str) -> R<()> {
+        self.conn
+            .execute(
+                "UPDATE contracts SET active = 0, note = ?2, updated_at = ?3 WHERE contract_id = ?1",
+                params![id, note, now() as i64],
+            )
+            .map(|_| ())
+            .map_err(e)
+    }
+
+    /// Deletes the stored events and gaps of a contract. Used when the same
+    /// contract id is deployed fresh again, which means the network was reset
+    /// and the old events belong to a chain that no longer exists.
+    pub fn clear_history(&self, id: &str) -> R<usize> {
+        let n = self.conn.execute("DELETE FROM events WHERE contract_id = ?1", [id]).map_err(e)?;
+        self.conn.execute("DELETE FROM gaps WHERE contract_id = ?1", [id]).map_err(e)?;
+        Ok(n)
+    }
+
+    pub fn set_position(&self, id: &str, start_ledger: Option<u32>, cursor: Option<&str>) -> R<()> {
+        self.conn
+            .execute(
+                "UPDATE contracts SET start_ledger = ?2, cursor = ?3, updated_at = ?4 WHERE contract_id = ?1",
+                params![id, start_ledger, cursor, now() as i64],
+            )
+            .map(|_| ())
+            .map_err(e)
+    }
+
+    pub fn record_gap(&self, id: &str, from: u32, to: u32, reason: &str) -> R<()> {
+        self.conn
+            .execute(
+                "INSERT INTO gaps (contract_id, from_ledger, to_ledger, detected_at, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, from, to, now() as i64, reason],
+            )
+            .map(|_| ())
+            .map_err(e)
+    }
+
+    pub fn gaps(&self, id: &str) -> R<Vec<Gap>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT from_ledger, to_ledger, detected_at, reason FROM gaps WHERE contract_id = ?1 ORDER BY from_ledger")
+            .map_err(e)?;
+        st.query_map([id], |r| {
+            Ok(Gap { from_ledger: r.get(0)?, to_ledger: r.get(1)?, detected_at: r.get::<_, i64>(2)? as u64, reason: r.get(3)? })
+        })
+        .map_err(e)?
+        .collect::<Result<_, _>>()
+        .map_err(e)
+    }
+
+    /// Stores a page of events and the scan position after it in one
+    /// transaction, so a crash can never leave the position ahead of the
+    /// events.
+    pub fn save_page(
+        &mut self,
+        id: &str,
+        events: &[StoredEvent],
+        start_ledger: Option<u32>,
+        cursor: Option<&str>,
+        scanned_through: Option<u32>,
+    ) -> R<usize> {
+        let tx = self.conn.transaction().map_err(e)?;
+        let mut inserted = 0;
+        {
+            let mut st = tx
+                .prepare(
+                    "INSERT OR IGNORE INTO events (contract_id, id, ledger, ledger_closed_at, tx_hash, successful, name, \
+                     fields, topics, data, topics_xdr, value_xdr) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                )
+                .map_err(e)?;
+            for ev in events {
+                inserted += st
+                    .execute(params![
+                        ev.contract_id,
+                        ev.id,
+                        ev.ledger,
+                        ev.ledger_closed_at,
+                        ev.tx_hash,
+                        ev.successful as i64,
+                        ev.name,
+                        ev.fields.as_ref().map(Value::to_string),
+                        ev.topics.to_string(),
+                        ev.data.to_string(),
+                        serde_json::to_string(&ev.topics_xdr).unwrap_or_default(),
+                        ev.value_xdr,
+                    ])
+                    .map_err(e)?;
+            }
+        }
+        tx.execute(
+            "UPDATE contracts SET start_ledger = ?2, cursor = ?3, \
+             scanned_through = COALESCE(?4, scanned_through), updated_at = ?5 WHERE contract_id = ?1",
+            params![id, start_ledger, cursor, scanned_through, now() as i64],
+        )
+        .map_err(e)?;
+        tx.commit().map_err(e)?;
+        Ok(inserted)
+    }
+
+    pub fn event_count(&self, id: &str) -> R<u64> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM events WHERE contract_id = ?1", [id], |r| r.get::<_, i64>(0))
+            .map(|n| n as u64)
+            .map_err(e)
+    }
+
+    pub fn events(&self, q: &EventQuery) -> R<Vec<StoredEvent>> {
+        if q.contract_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut sql = String::from(
+            "SELECT contract_id, id, ledger, ledger_closed_at, tx_hash, successful, name, fields, topics, data, \
+             topics_xdr, value_xdr FROM events WHERE contract_id IN (",
+        );
+        let mut args: Vec<rusqlite::types::Value> = Vec::new();
+        for (i, c) in q.contract_ids.iter().enumerate() {
+            if i > 0 {
+                sql.push(',');
+            }
+            sql.push('?');
+            args.push(c.clone().into());
+        }
+        sql.push(')');
+        if let Some(name) = &q.name {
+            sql.push_str(" AND name = ?");
+            args.push(name.clone().into());
+        }
+        if let Some(after) = &q.after {
+            sql.push_str(if q.descending { " AND id < ?" } else { " AND id > ?" });
+            args.push(after.clone().into());
+        }
+        sql.push_str(if q.descending { " ORDER BY id DESC" } else { " ORDER BY id ASC" });
+        sql.push_str(" LIMIT ?");
+        args.push(i64::from(q.limit).into());
+        let mut st = self.conn.prepare(&sql).map_err(e)?;
+        st.query_map(rusqlite::params_from_iter(args), |r| {
+            let json = |i: usize| -> rusqlite::Result<Value> {
+                let s: String = r.get(i)?;
+                Ok(serde_json::from_str(&s).unwrap_or(Value::Null))
+            };
+            let fields: Option<String> = r.get(7)?;
+            let topics_xdr: String = r.get(10)?;
+            Ok(StoredEvent {
+                contract_id: r.get(0)?,
+                id: r.get(1)?,
+                ledger: r.get(2)?,
+                ledger_closed_at: r.get(3)?,
+                tx_hash: r.get(4)?,
+                successful: r.get::<_, i64>(5)? != 0,
+                name: r.get(6)?,
+                fields: fields.and_then(|f| serde_json::from_str(&f).ok()),
+                topics: json(8)?,
+                data: json(9)?,
+                topics_xdr: serde_json::from_str(&topics_xdr).unwrap_or_default(),
+                value_xdr: r.get(11)?,
+            })
+        })
+        .map_err(e)?
+        .collect::<Result<_, _>>()
+        .map_err(e)
+    }
+}
