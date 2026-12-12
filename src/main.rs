@@ -12,6 +12,7 @@ mod server;
 mod spec;
 mod tsgen;
 
+use std::collections::HashMap;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -19,8 +20,8 @@ use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
-use crate::db::Db;
-use crate::indexer::{poll_all, short};
+use crate::db::{ContractRow, Db};
+use crate::indexer::{PollReport, poll_all, short};
 use crate::rpc::{HttpRpc, PAGE_LIMIT, Rpc};
 
 #[derive(Parser)]
@@ -121,7 +122,10 @@ fn run(cli: Cli) -> Result<(), String> {
         }
         Command::Sync { loc } => {
             let mut db = Db::open(&loc.db_path())?;
-            sync_once(&mut db);
+            let failed = sync_once(&mut db, &mut Reporter::default());
+            if failed > 0 {
+                return Err(format!("{failed} contract(s) could not be polled; `status` shows why"));
+            }
         }
         Command::Status { loc } => print_status(&Db::open(&loc.db_path())?)?,
         Command::Rescan { loc, contract, from_ledger } => {
@@ -153,30 +157,147 @@ fn run(cli: Cli) -> Result<(), String> {
                 );
             }
             std::thread::spawn(move || server::serve(server, http_db));
+            let mut reporter = Reporter::default();
+            let mut failed_rounds = 0u32;
             loop {
-                sync_once(&mut poll_db);
-                std::thread::sleep(Duration::from_secs(interval.max(1)));
+                let failed = sync_once(&mut poll_db, &mut reporter);
+                failed_rounds = if failed > 0 { failed_rounds.saturating_add(1) } else { 0 };
+                std::thread::sleep(next_wait(interval, failed_rounds));
             }
         }
     }
     Ok(())
 }
 
-fn sync_once(db: &mut Db) {
+/// Polls every tracked contract once and prints what changed. Returns how
+/// many contracts could not be polled.
+fn sync_once(db: &mut Db, reporter: &mut Reporter) -> usize {
     let mut log = |l: String| println!("indexer: {l}");
     match poll_all(db, &rpc_for, PAGE_LIMIT, &mut log) {
         Ok(results) => {
-            for (c, r) in results {
-                match r {
-                    Ok(r) if r.inserted > 0 => {
-                        println!("indexer: {} ({}): +{} events", c.name, short(&c.contract_id), r.inserted)
-                    }
-                    Ok(_) => {}
-                    Err(e) => println!("indexer: {} ({}): {e}", c.name, short(&c.contract_id)),
+            let mut failed = 0;
+            for (c, r) in &results {
+                failed += usize::from(r.is_err());
+                if let Some(line) = reporter.line(c, r) {
+                    println!("indexer: {line}");
                 }
             }
+            failed
         }
-        Err(e) => println!("indexer: {e}"),
+        Err(e) => {
+            println!("indexer: {e}");
+            1
+        }
+    }
+}
+
+/// Decides what the poll loop prints, so a node that is down for an hour
+/// produces one line instead of hundreds, and coming back produces one more.
+#[derive(Default)]
+struct Reporter {
+    /// The error each failing contract was last reported with.
+    failing: HashMap<String, String>,
+}
+
+impl Reporter {
+    fn line(&mut self, c: &ContractRow, result: &Result<PollReport, String>) -> Option<String> {
+        let who = format!("{} ({})", c.name, short(&c.contract_id));
+        match result {
+            Ok(r) => {
+                let recovered = self.failing.remove(&c.contract_id).is_some();
+                let added = if r.inserted > 0 { format!("+{} events", r.inserted) } else { String::new() };
+                match (recovered, added.is_empty()) {
+                    (true, true) => Some(format!("{who}: polling works again")),
+                    (true, false) => Some(format!("{who}: polling works again, {added}")),
+                    (false, false) => Some(format!("{who}: {added}")),
+                    (false, true) => None,
+                }
+            }
+            Err(e) => {
+                if self.failing.get(&c.contract_id) == Some(e) {
+                    return None;
+                }
+                self.failing.insert(c.contract_id.clone(), e.clone());
+                Some(format!("{who}: {e} (still retrying; the same error is not repeated)"))
+            }
+        }
+    }
+}
+
+/// How long to wait before the next round: the interval, doubled for each
+/// round in a row that had a failure, but never more than a minute (or the
+/// interval itself, if that is longer).
+fn next_wait(interval: u64, failed_rounds: u32) -> Duration {
+    let base = interval.max(1);
+    Duration::from_secs(base.saturating_mul(1u64 << failed_rounds.min(6)).min(60.max(base)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn contract(id: &str) -> ContractRow {
+        ContractRow {
+            contract_id: id.into(),
+            name: "token".into(),
+            env: "testnet".into(),
+            rpc_url: "u".into(),
+            network_passphrase: "p".into(),
+            wasm_hash: None,
+            spec: None,
+            start_ledger: None,
+            cursor: None,
+            scanned_through: None,
+            active: true,
+            note: None,
+        }
+    }
+
+    fn ok(inserted: usize) -> Result<PollReport, String> {
+        Ok(PollReport { inserted, ..Default::default() })
+    }
+
+    #[test]
+    fn a_repeating_error_is_printed_once_and_recovery_is_announced() {
+        let (mut r, c) = (Reporter::default(), contract("CAAAAAAAAAAAAAAAAAAAAAAAA"));
+        let down: Result<PollReport, String> = Err("getHealth to https://rpc: connection refused".into());
+
+        assert!(r.line(&c, &down).unwrap().contains("connection refused"));
+        assert_eq!(r.line(&c, &down), None);
+        assert_eq!(r.line(&c, &down), None);
+        // A different problem is news again.
+        let other: Result<PollReport, String> = Err("getEvents: HTTP 500".into());
+        assert!(r.line(&c, &other).unwrap().contains("HTTP 500"));
+        // Back up: said once, then quiet when nothing new arrives.
+        assert!(r.line(&c, &ok(0)).unwrap().contains("works again"));
+        assert_eq!(r.line(&c, &ok(0)), None);
+        assert!(r.line(&c, &ok(3)).unwrap().contains("+3 events"));
+        // The same error after recovery is reported again.
+        assert!(r.line(&c, &down).is_some());
+    }
+
+    #[test]
+    fn each_contract_is_tracked_separately() {
+        let mut r = Reporter::default();
+        let (a, b) = (contract("CAAAAAAAAAAAAAAAAAAAAAAAA"), contract("CBBBBBBBBBBBBBBBBBBBBBBBB"));
+        let down: Result<PollReport, String> = Err("boom".into());
+        assert!(r.line(&a, &down).is_some());
+        assert!(r.line(&b, &down).is_some());
+        assert_eq!(r.line(&a, &down), None);
+    }
+
+    #[test]
+    fn waiting_grows_with_failures_is_capped_and_resets() {
+        assert_eq!(next_wait(5, 0), Duration::from_secs(5));
+        assert_eq!(next_wait(5, 1), Duration::from_secs(10));
+        assert_eq!(next_wait(5, 2), Duration::from_secs(20));
+        assert_eq!(next_wait(5, 3), Duration::from_secs(40));
+        assert_eq!(next_wait(5, 4), Duration::from_secs(60));
+        assert_eq!(next_wait(5, 50), Duration::from_secs(60));
+        // An interval above a minute is respected, never shortened.
+        assert_eq!(next_wait(120, 3), Duration::from_secs(120));
+        // Zero is not a busy loop.
+        assert_eq!(next_wait(0, 0), Duration::from_secs(1));
     }
 }
 
