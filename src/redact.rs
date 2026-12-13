@@ -40,17 +40,26 @@ pub fn url(url: &str) -> String {
     out
 }
 
+/// Where the first `http://` or `https://` starts in `s`, in any letter case
+/// (a scheme is case-insensitive, so `HTTPS://host/KEY` is a URL too).
+fn find_scheme(s: &str) -> Option<usize> {
+    // ASCII lower-casing keeps every byte offset, so the position is valid in `s`.
+    let lower = s.to_ascii_lowercase();
+    ["https://", "http://"]
+        .iter()
+        .filter_map(|p| lower.find(p))
+        .min()
+}
+
 /// `text` with every `http://` or `https://` URL in it replaced by its safe
-/// form. For messages that come from outside (another program's stderr, an
-/// HTTP library's error text) and may repeat a URL.
+/// form, and with control characters removed (a node or another program could
+/// otherwise send terminal escape sequences). Line breaks and tabs stay. For
+/// messages that come from outside (another program's stderr, an HTTP
+/// library's error text, a node's error message) and may repeat a URL.
 pub fn in_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(start) = ["https://", "http://"]
-        .iter()
-        .filter_map(|p| rest.find(p))
-        .min()
-    {
+    while let Some(start) = find_scheme(rest) {
         out.push_str(&rest[..start]);
         let candidate = &rest[start..];
         let len = candidate
@@ -64,12 +73,39 @@ pub fn in_text(text: &str) -> String {
         rest = &candidate[len..];
     }
     out.push_str(rest);
+    out.retain(|c| !c.is_control() || c == '\n' || c == '\t');
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_url_with_an_uppercase_scheme_is_redacted_too() {
+        let shown =
+            in_text("getHealth to HTTPS://rpc.example/v1/PATHKEY123?apikey=QUERYKEY456: refused");
+        assert!(
+            !shown.contains("PATHKEY123") && !shown.contains("QUERYKEY456"),
+            "{shown}"
+        );
+        let mixed = in_text("see Http://user:pa55word@rpc.example/v1/PATHKEY123 now");
+        assert!(
+            !mixed.contains("pa55word") && !mixed.contains("PATHKEY123"),
+            "{mixed}"
+        );
+    }
+
+    #[test]
+    fn control_characters_from_outside_never_reach_the_terminal() {
+        let shown = in_text("bad\x1b[2J\x1b]0;owned\x07 text\r\nnext line\tok");
+        assert!(
+            !shown.contains('\x1b') && !shown.contains('\x07') && !shown.contains('\r'),
+            "{shown:?}"
+        );
+        // line breaks and tabs are plain layout and stay
+        assert!(shown.contains("\nnext line\tok"), "{shown:?}");
+    }
 
     const SECRETS: [&str; 5] = [
         "PATHKEY123",
