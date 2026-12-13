@@ -141,11 +141,25 @@ pub fn serve(server: Server, db: Db, extra_origins: Vec<String>) {
         let gate = policy.gate(header_value(&req, "Host"), header_value(&req, "Origin"));
         let private_network =
             header_value(&req, "Access-Control-Request-Private-Network").is_some();
+        let wanted_headers = header_value(&req, "Access-Control-Request-Headers")
+            .filter(|h| {
+                // Only header names go back out, never anything else.
+                h.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | ',' | ' '))
+            })
+            .map(str::to_string);
         match gate {
-            Gate::Deny(why) => respond(req, 403, json!({ "error": why }), None, false),
+            Gate::Deny(why) => respond(req, 403, json!({ "error": why }), None, false, None),
             Gate::Allow { allow_origin } => {
                 let (status, body) = handle(&db, req.method(), req.url());
-                respond(req, status, body, allow_origin, private_network);
+                respond(
+                    req,
+                    status,
+                    body,
+                    allow_origin,
+                    private_network,
+                    wanted_headers,
+                );
             }
         }
     }
@@ -157,6 +171,7 @@ fn respond(
     body: Value,
     allow_origin: Option<String>,
     private_network: bool,
+    allow_headers: Option<String>,
 ) {
     let mut resp = Response::from_string(body.to_string()).with_status_code(status);
     let mut add = |name: &str, value: &str| {
@@ -170,6 +185,12 @@ fn respond(
     if let Some(origin) = allow_origin {
         add("Access-Control-Allow-Origin", &origin);
         add("Access-Control-Allow-Methods", "GET, OPTIONS");
+        // The API is read-only, so a page on an allowed origin may send any
+        // header it asks for (Content-Type, an API key of its own, ...). Without
+        // this a browser refuses such a request after the preflight.
+        if let Some(headers) = allow_headers {
+            add("Access-Control-Allow-Headers", &headers);
+        }
         if private_network {
             // Chrome asks before a public page may reach a private address.
             add("Access-Control-Allow-Private-Network", "true");
@@ -768,6 +789,22 @@ mod tests {
             pre.contains("access-control-allow-private-network: true"),
             "{pre}"
         );
+        // A page that sends its own headers (Content-Type, an API key) is allowed
+        // to: a real browser refuses the request unless the preflight lists them.
+        let pre_headers = lower(request(&[
+            "OPTIONS /events HTTP/1.1",
+            &host,
+            "Origin: http://localhost:5173",
+            "Access-Control-Request-Method: GET",
+            "Access-Control-Request-Headers: Content-Type, X-Api-Key",
+        ]));
+        assert!(pre_headers.starts_with("http/1.1 204"), "{pre_headers}");
+        assert!(
+            pre_headers.contains("access-control-allow-headers: content-type, x-api-key"),
+            "{pre_headers}"
+        );
+        // Without a request for headers none are offered.
+        assert!(!pre.contains("access-control-allow-headers"), "{pre}");
         // ...and from a foreign page.
         let pre_evil = lower(request(&[
             "OPTIONS /events HTTP/1.1",
