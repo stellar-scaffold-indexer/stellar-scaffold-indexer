@@ -76,6 +76,7 @@ pub fn post_deploy(ctx: &DeployContext, rpc: &dyn Rpc) -> Result<Vec<String>, St
     let Some(id) = ctx.contract_id.clone() else {
         return Ok(out);
     };
+    check_contract_name(&ctx.contract_name)?;
     let root = &ctx.compile.project_root;
     let db = Db::open(&cfg.db_path(root))?;
 
@@ -198,6 +199,7 @@ pub fn write_ts(
     spec_section: Option<&[u8]>,
     port: u16,
 ) -> Result<(), String> {
+    check_contract_name(name)?;
     let entries = spec::entries_from_section(spec_section);
     let decls = spec::events(&entries);
     std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
@@ -213,6 +215,25 @@ pub fn write_ts(
         &format!("{name}.ts"),
         tsgen::contract_module(name, &decls, &entries),
     )
+}
+
+/// A contract name becomes a file name (`<name>.ts`) and a TypeScript
+/// identifier, so it may hold only letters, digits, `_` and `-`. Without this a
+/// name such as `../../x` would write outside the client folder.
+pub fn check_contract_name(name: &str) -> Result<(), String> {
+    let ok = !name.is_empty()
+        && name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "{name:?} is not a usable contract name: use letters, digits, '_' and '-' (at most 64 characters, starting with a letter or digit)"
+        ))
+    }
 }
 
 pub fn run_post_deploy(input: &str) -> Result<Vec<String>, String> {
@@ -251,6 +272,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("app-lib")).unwrap();
         d
+    }
+
+    #[test]
+    fn a_contract_name_that_could_leave_the_folder_is_refused() {
+        for bad in [
+            "../../evil",
+            "a/b",
+            "a\\b",
+            "..",
+            ".hidden",
+            "",
+            "has space",
+            &"x".repeat(65),
+        ] {
+            assert!(
+                check_contract_name(bad).is_err(),
+                "{bad:?} should be refused"
+            );
+        }
+        for good in ["token", "my-token_2", "A1", &"x".repeat(64)] {
+            assert!(
+                check_contract_name(good).is_ok(),
+                "{good:?} should be accepted"
+            );
+        }
+        // the deploy hook refuses before it opens or writes anything
+        let root = tmp("badname");
+        let mut c = ctx(&root, "fresh", CID);
+        c.contract_name = "../../evil".into();
+        let node = FakeNode::new(vec![], 1_000, 200_000);
+        let err = post_deploy(&c, &node).unwrap_err();
+        assert!(err.contains("not a usable contract name"), "{err}");
+        assert!(!root.join(DEFAULT_DB).exists());
+        // and the writer itself refuses, whoever calls it
+        let dir = root.join("app-lib/indexer");
+        assert!(write_ts(&dir, "../escape", None, 9000).is_err());
+        assert!(!root.join("app-lib/escape.ts").exists());
     }
 
     #[test]

@@ -74,6 +74,7 @@ pub fn track(
     target: &Target,
     options: &Options,
 ) -> Result<Vec<String>, String> {
+    crate::hooks::check_contract_name(&target.name)?;
     match ScAddress::from_str(&target.contract_id) {
         Ok(ScAddress::Contract(_)) => {}
         _ => {
@@ -305,6 +306,28 @@ mod tests {
         let mut node = FakeNode::new(events, 500, 2_000);
         node.code = code;
         node
+    }
+
+    #[test]
+    fn a_contract_name_that_is_not_a_file_name_is_refused_before_anything_is_stored() {
+        let root = project("badname");
+        let node = node_with_code(Some(ContractCode::Wasm(wasm_with_transfer_spec())));
+        let db = Db::memory();
+        let mut t = target();
+        t.name = "../evil".into();
+        let err = track(
+            &db,
+            &node,
+            &t,
+            &Options {
+                project_root: root.clone(),
+                ..Default::default()
+            },
+        )
+        .unwrap_err();
+        assert!(err.contains("not a usable contract name"), "{err}");
+        assert!(db.contract(CID).unwrap().is_none());
+        assert!(!root.join("app-lib/evil.ts").exists());
     }
 
     #[test]
