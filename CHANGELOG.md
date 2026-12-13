@@ -8,7 +8,11 @@ Fixes from an independent security review of 0.2.1.
 - Security: the HTTP client followed redirects and sent custom RPC headers (an API key) on to the redirect target. Redirects are no longer followed; a 3xx answer is reported as an error.
 - Security: XDR from the network and from contract specs is now read with a depth limit (500), so deeply nested hostile data is an error and not a stack overflow.
 - Corrected documentation: SECURITY.md said the database holds no keys (a key in the RPC URL is stored with it), that URLs are never printed with a key (the filter covers lowercase `http://` and `https://` only), and did not say that generated TypeScript comes from untrusted spec data.
-- Known and not yet fixed: control characters in text from an RPC node reach the terminal; the contract name given to `track` is not validated as a file name; `.scaffold-indexer/` has no `.gitignore`; the server has no limits on slow or oversized local requests.
+- Security: URLs with an uppercase or mixed-case scheme (`HTTPS://host/KEY`) were not redacted in error text; they are now.
+- Security: control characters in text from an RPC node or from Scaffold are removed before they are printed, so a node cannot send terminal escape sequences.
+- Security: a contract name is checked before it becomes a file name (`<name>.ts`): letters, digits, `_` and `-` only, so `track --name ../../x` can no longer write outside the client folder.
+- The default `.scaffold-indexer/` folder now contains a `.gitignore` that ignores everything in it, because the database holds the RPC URLs you used, including any key in them. A `.gitignore` you wrote yourself is not overwritten.
+- Known and not yet fixed: the HTTP server has no limits on slow or oversized local requests.
 
 ## 0.2.1
 

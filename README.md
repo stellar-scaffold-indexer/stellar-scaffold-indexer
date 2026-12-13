@@ -74,7 +74,7 @@ All optional, under the extension's entry in `scaffold.yml`:
 | `ts_out_dir` | `app-lib/indexer` (only if `app-lib/` exists) | Where the TypeScript modules are written. |
 | `port` | `8787` | The port written into the generated client. Pass the same port to `serve --port`. |
 
-Add `.scaffold-indexer/` to `.gitignore`.
+The default folder `.scaffold-indexer/` writes its own `.gitignore` (it holds the database, and the RPC URLs with any key in them). If you change `db_path`, add that folder to your `.gitignore` yourself.
 
 ## Commands
 
