@@ -195,6 +195,15 @@ impl Db {
         {
             std::fs::create_dir_all(dir)
                 .map_err(|err| format!("create {}: {err}", dir.display()))?;
+            // The default folder holds RPC URLs, which can contain an API key, so
+            // it must not be committed by accident. Best effort, and never
+            // overwrites a .gitignore someone wrote.
+            if dir.file_name().is_some_and(|n| n == ".scaffold-indexer") {
+                let ignore = dir.join(".gitignore");
+                if !ignore.exists() {
+                    let _ = std::fs::write(ignore, "*\n");
+                }
+            }
         }
         let mut conn = Connection::open(path).map_err(e)?;
         conn.busy_timeout(Duration::from_secs(10)).map_err(e)?;
@@ -588,6 +597,30 @@ mod tests {
             .unwrap()
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .unwrap()
+    }
+
+    #[test]
+    fn the_default_data_folder_ignores_itself_in_git_and_other_folders_are_left_alone() {
+        let base = std::env::temp_dir().join(format!("ssi-gitignore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let default = base.join(".scaffold-indexer");
+        Db::open(&default.join("events.sqlite")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(default.join(".gitignore")).unwrap(),
+            "*\n"
+        );
+        // someone's own .gitignore is never overwritten
+        std::fs::write(default.join(".gitignore"), "mine\n").unwrap();
+        Db::open(&default.join("events.sqlite")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(default.join(".gitignore")).unwrap(),
+            "mine\n"
+        );
+        // a folder the user chose is theirs
+        let custom = base.join("my-data");
+        Db::open(&custom.join("events.sqlite")).unwrap();
+        assert!(!custom.join(".gitignore").exists());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
