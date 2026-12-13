@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2 - 2026-12-13
 
 Fixes from an independent security review of 0.2.1.
 
