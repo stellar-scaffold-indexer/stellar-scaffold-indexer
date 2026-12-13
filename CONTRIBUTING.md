@@ -43,6 +43,8 @@ Most behaviour is tested without a network. `src/indexer.rs` has a fake RPC node
 
 Changes to the generated TypeScript should be checked with `tsc --strict` against the generated files, since the unit tests only compare text.
 
+`scripts/e2e-local.sh` checks the whole thing against a real stellar-rpc: it starts the `stellar/quickstart` image, makes real contract events, then runs `track`, `sync` and `serve` and checks what comes back. It needs docker, the `stellar` CLI and a built indexer (`INDEXER=path/to/binary bash scripts/e2e-local.sh`); a first start of the network can take several minutes, and `NO_START=1` reuses a network that is already running.
+
 If you change behaviour that talks to a real node or to the Scaffold CLI, please also say in the pull request what you ran it against (testnet, local quickstart, which Scaffold version). If you could not run it, say that instead.
 
 ## Pull requests
