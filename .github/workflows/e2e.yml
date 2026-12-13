@@ -1,0 +1,42 @@
+name: End-to-end (real RPC)
+
+# Runs the indexer against a real stellar-rpc (the stellar/quickstart image):
+# real contract events are created, indexed and read back. It takes a few
+# minutes, so it is not part of every pull request: it runs when the code on
+# main changes, once a week (to notice changes in stellar-rpc), and on demand.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "scripts/e2e-local.sh"
+      - ".github/workflows/e2e.yml"
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  STELLAR_CLI_VERSION: "27.1.0"
+
+jobs:
+  e2e:
+    name: Indexer against a local Stellar network
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo build --locked
+      - name: Install the stellar CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/stellar-cli"
+          curl -sSfL "https://github.com/stellar/stellar-cli/releases/download/v${STELLAR_CLI_VERSION}/stellar-cli-${STELLAR_CLI_VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar xz -C "$RUNNER_TEMP/stellar-cli"
+          BIN="$(find "$RUNNER_TEMP/stellar-cli" -name stellar -type f | head -n 1)"
+          test -n "$BIN"
+          echo "$(dirname "$BIN")" >> "$GITHUB_PATH"
+      - run: stellar --version
+      - run: bash scripts/e2e-local.sh
