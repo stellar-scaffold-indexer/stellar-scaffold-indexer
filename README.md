@@ -117,7 +117,7 @@ Limit: Scaffold does not pass `rpc-headers` to extension hooks, so a deploy hook
 Localhost only, JSON. Who may use it:
 
 - A request must be addressed to `localhost`, `127.0.0.1` or `[::1]` on the server's port (its `Host` header). Anything else gets 403. This is what stops a malicious web page from reaching the API through DNS rebinding.
-- A browser page may read the answers only if its origin is on this machine (`localhost`, `127.0.0.1`, `[::1]` or `*.localhost`, any port, so a Vite or Next dev server works), or if you list it with `serve --allow-origin http://192.168.1.20:5173` (repeatable). The matching origin is echoed in `Access-Control-Allow-Origin`; there is no `*`. Other origins get 403, including `null` (sandboxed pages, `file://`).
+- A browser page may read the answers only if its origin is on this machine (`localhost`, `127.0.0.1`, `[::1]` or `*.localhost`, any port, so a Vite or Next dev server works), or if you list it with `serve --allow-origin http://192.168.1.20:5173` (repeatable). Such a page may send its own request headers (`Content-Type`, an API key of its own). The matching origin is echoed in `Access-Control-Allow-Origin`; there is no `*`. Other origins get 403, including `null` (sandboxed pages, `file://`).
 - Requests with no `Origin` header (curl, scripts, the generated client under Node) are answered normally.
 - A frontend served under another hostname (a Codespaces or tunnel URL) is refused, because the Host check also applies to what the browser sends. There is no option to relax that yet.
 

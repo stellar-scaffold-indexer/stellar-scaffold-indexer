@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- A browser page that sent a request header of its own (such as `Content-Type: application/json`) was refused by the browser, because the answer to its preflight request did not list the header. The server now allows the headers the page asks for. Found by testing from a real browser page on another port.
+
 ## 0.2.2 - 2026-12-13
 
 Fixes from an independent security review of 0.2.1.
