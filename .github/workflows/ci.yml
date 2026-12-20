@@ -37,3 +37,22 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.88.0 --profile minimal
       - run: cargo +1.88.0 check --all-targets --locked
+
+  roadmap:
+    name: Roadmap updated
+    # A manual run has no base to compare with.
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the check compares commits, so it needs the history
+      - name: Test the check itself
+        run: python3 -m unittest discover -s scripts
+      - name: ROADMAP.md is updated, or a commit says why not
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 scripts/check_roadmap.py "$BASE" "$HEAD"
