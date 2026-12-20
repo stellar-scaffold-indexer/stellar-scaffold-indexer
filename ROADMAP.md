@@ -1,0 +1,94 @@
+# Roadmap
+
+Everything that remains before the indexer can be called finished for what it sets out to do, in
+order. Sizes: **S** (an hour or two), **M** (a day), **L** (several days). `[x]` means done and dated.
+
+**Every contribution updates this file** (see [`CLAUDE.md`](CLAUDE.md)): tick what you finished, add
+what you discovered, move what you deferred. A change that touches no item says why in a commit
+message: `Roadmap: none - <reason>`. CI checks it.
+
+The rest of the documentation: [`PRD`](docs/PRD.md), [`ARCHITECTURE`](docs/ARCHITECTURE.md),
+[`ESSENTIALS`](docs/ARCHITECTURE_ESSENTIALS.md), [`structure`](docs/project_structure.md),
+[`LIMITATIONS`](docs/LIMITATIONS.md), [`THREAT_MODEL`](docs/THREAT_MODEL.md).
+
+## Where it stands (20 December 2026)
+
+Built and tested: the Scaffold hook, durable polling with gap reporting, the decoder, the HTTP API,
+the TypeScript generator, `track`, retries, schema migrations, an end-to-end run against a local
+node. Version 0.2.2 is released; one fix is waiting on main. Never run on mainnet. No outside user yet.
+
+## Phase 0: the project is easy to enter
+
+Documents, checks and housekeeping. Nothing here changes behaviour.
+
+- [x] 0.1 PRD, architecture, essentials, project structure, limitations, threat model (S, 2026-12-20)
+- [x] 0.2 AGENTS.md and CLAUDE.md, including the rule that every contribution updates this file (S, 2026-12-20)
+- [x] 0.3 CI fails when a change neither updates this file nor says why (S, 2026-12-20)
+- [x] 0.4 The pull request template and CONTRIBUTING ask about this file; the README links the documents (S, 2026-12-20)
+- [ ] 0.5 CODEOWNERS (S)
+- [ ] 0.6 Dependabot for Cargo and the GitHub Actions pins. Its pull requests will not touch this file, so decide how the roadmap check treats them (S)
+- [ ] 0.7 Pin the GitHub Actions to commit hashes instead of tags (S)
+- [ ] 0.8 Turn on GitHub's private vulnerability reporting, which SECURITY.md tells people to use (S, a repository setting, the owner's)
+- [ ] 0.9 Add topics and a homepage to the repository (S, the owner's)
+
+## Phase 1: it survives a long-running project
+
+Problems found by reading the code, all described in [`LIMITATIONS`](docs/LIMITATIONS.md).
+
+- [ ] 1.1 Limits on slow or oversized local requests: a read timeout, a cap on the request line and headers, and answers that do not block the poll (M)
+- [ ] 1.2 A way to prune: `prune --keep-ledgers N` or `--older-than`, never touching the scan position, with a test that a prune does not create a gap (M)
+- [ ] 1.3 Show the database's size and event count in `status` and `/status` (S)
+- [ ] 1.4 Decide what to do with the three value kinds that are stored as unsupported: decode them, or say in the README why they will not be (S)
+- [ ] 1.5 An `untrack` command for contracts that were removed from `scaffold.yml` (M)
+- [ ] 1.6 Release 0.2.3 with the fix for the browser preflight headers (S, needs the owner's yes)
+
+## Phase 2: it keeps working when Scaffold and the node move
+
+- [ ] 2.1 Run a real Scaffold build in the end-to-end workflow, pinned to a Scaffold version, so a change in the extension protocol is seen (L)
+- [ ] 2.2 Check the generated TypeScript with `tsc --strict` in CI (M)
+- [ ] 2.3 A test for a contract upgrade that changes an event declaration: what is stored, what is served, what the types say (M)
+- [ ] 2.4 Keep the end-to-end run's node image and CLI versions current and say which ones it covers (S)
+- [ ] 2.5 Spread polls across contracts and honour `Retry-After` for all of them together when one provider rate-limits (M)
+
+## Phase 3: beyond a local network
+
+- [ ] 3.1 Run it against a mainnet RPC provider that has a free tier, and write down its retention window, its limits and how it answers out-of-range requests (M, the owner chooses the provider)
+- [ ] 3.2 An option for a frontend served under another hostname (a tunnel or a Codespace), if somebody needs it. It must keep the Host check by default (M)
+
+## Phase 4: easy to install and try
+
+Today `cargo install` compiles for 5 to 12 minutes.
+
+- [ ] 4.1 Prebuilt binaries for Linux, macOS and Windows in the release workflow, tried on three systems before the release is created (L)
+- [ ] 4.2 Metadata so `cargo binstall` finds those binaries (S)
+- [ ] 4.3 Publish the crate to crates.io (S, needs the owner's yes)
+- [ ] 4.4 A guide that starts from a fresh `stellar scaffold init`, adds an event to the example contract, and reads it from the frontend (S)
+- [ ] 4.5 A short recording of that workflow (S, made by the maintainer)
+
+## Phase 5: proof anyone can repeat
+
+- [ ] 5.1 One command that runs the whole story on a local network and prints what happened (M)
+- [ ] 5.2 Publish the test counts in the README, generated so they cannot go stale (S)
+- [ ] 5.3 Say in the README which Scaffold, node and CLI versions each release was tried with (S)
+
+## Phase 6: coordination
+
+- [ ] 6.1 Tell the Scaffold issue that asks for an indexer extension that this one exists (the owner's decision: it is a public comment on someone else's project)
+
+## Waits for a real need
+
+Not on the list because nobody has hit the problem: filtering by an event's field value, a push
+channel to the browser, a React hook, GraphQL, other languages than TypeScript, contract state,
+other chains.
+
+## Not planned
+
+- A hosted service.
+- Indexing anything but events.
+- Making the API reachable from other machines without a Host check.
+
+## Change log
+
+| Date | Change |
+|---|---|
+| 2026-12-20 | Roadmap created; 0.1 to 0.4 done |
