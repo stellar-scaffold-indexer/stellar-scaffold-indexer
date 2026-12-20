@@ -173,6 +173,17 @@ Rust 1.88 or newer is required. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 The tests run the poll loop against a fake RPC node that follows stellar-rpc's `getEvents` window and cursor rules, including the retention edge cases.
 
+## Documentation
+
+| | |
+|---|---|
+| [PRD](docs/PRD.md) | what it is for, who for, and what is built and not |
+| [Architecture](docs/ARCHITECTURE.md) and [essentials](docs/ARCHITECTURE_ESSENTIALS.md) | how it works, and the decisions not to break |
+| [Project structure](docs/project_structure.md) | where every file lives and where a new one goes |
+| [Limitations](docs/LIMITATIONS.md) and [threat model](docs/THREAT_MODEL.md) | what has and has not been checked, and who could attack what |
+| [Roadmap](ROADMAP.md) | all the work that remains, by phase |
+| [Issue plan](docs/ISSUE_PLAN.md) | how the remaining work is cut into small tasks |
+
 ## License
 
 Apache-2.0

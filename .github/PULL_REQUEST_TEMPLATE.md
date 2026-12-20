@@ -8,3 +8,5 @@
 
 - [ ] `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test` pass
 - [ ] README and `CHANGELOG.md` updated if a command, option or limit changed
+- [ ] `ROADMAP.md` updated (item ticked or added), or a commit message has a line `Roadmap: none - <reason>`
+- [ ] `docs/project_structure.md` updated if a file or folder was added, moved or removed

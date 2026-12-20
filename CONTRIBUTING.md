@@ -51,6 +51,8 @@ If you change behaviour that talks to a real node or to the Scaffold CLI, please
 
 - Keep one change per pull request, with a message that says what changes for the user.
 - Do not mix formatting changes with other changes.
+- Update [ROADMAP.md](ROADMAP.md) in the same pull request: tick what you finished, add what you found. If the change touches no roadmap item, put `Roadmap: none - <reason>` on a line of its own in a commit message. CI checks this.
+- If you add, move or remove a file, update [docs/project_structure.md](docs/project_structure.md). If you change a design decision, update [docs/ARCHITECTURE_ESSENTIALS.md](docs/ARCHITECTURE_ESSENTIALS.md).
 - Update the README if a command, option or limit changes, and add a line to `CHANGELOG.md`.
 - Be honest about limits. If something is untested or only works in some cases, the README should say so.
 
