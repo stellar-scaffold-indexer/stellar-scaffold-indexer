@@ -2,6 +2,7 @@
 """Roadmap check: a contribution updates ROADMAP.md, or says why it does not need to.
 
 Looks at every commit between a base and a head. It passes when
+  - every commit was made by Dependabot (a version bump is not a roadmap item), or
   - ROADMAP.md is among the changed files, or
   - one of the commit messages has a line of its own saying:  Roadmap: none - <reason>
 
@@ -15,6 +16,7 @@ import subprocess
 import sys
 
 ROADMAP = "ROADMAP.md"
+DEPENDABOT = "dependabot[bot]"
 NOT_NEEDED = re.compile(r"^Roadmap: none - \S", re.IGNORECASE | re.MULTILINE)
 
 HELP = f"""{ROADMAP} was not updated.
@@ -30,6 +32,11 @@ You can add that without changing any file:
 
     git commit --allow-empty -m "Roadmap: none - fixes a typo in the README"
 """
+
+
+def only_dependabot(authors: list[str]) -> bool:
+    """True when there are commits and Dependabot wrote all of them, merge commits aside."""
+    return bool(authors) and all(author == DEPENDABOT for author in authors)
 
 
 def is_satisfied(changed_files: list[str], messages: str) -> bool:
@@ -52,7 +59,8 @@ def main(argv: list[str]) -> int:
     # Three dots: only what this branch changed, not what the base gained in the meantime.
     changed = git("diff", "--name-only", f"{base}...{head}").splitlines()
     messages = git("log", "--format=%B", f"{base}..{head}")
-    if is_satisfied(changed, messages):
+    authors = git("log", "--no-merges", "--format=%an", f"{base}..{head}").splitlines()
+    if only_dependabot(authors) or is_satisfied(changed, messages):
         print("Roadmap check passed.")
         return 0
     print(HELP, file=sys.stderr)

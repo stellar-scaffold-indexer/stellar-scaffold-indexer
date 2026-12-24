@@ -80,6 +80,13 @@ class RoadmapCheck(unittest.TestCase):
     def test_an_unknown_base_is_an_error_not_a_pass(self):
         self.assertNotEqual(self.check("no-such-branch").returncode, 0)
 
+    def test_a_dependabot_change_needs_no_roadmap_line_but_a_mixed_one_does(self):
+        self.commit("Bump a library", "go.sum")
+        self.git("commit", "--amend", "--no-edit", "--author", "dependabot[bot] <bot@example.invalid>")
+        self.assertEqual(self.check().returncode, 0)
+        self.commit("Change something by hand", "README.md")
+        self.assertEqual(self.check().returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

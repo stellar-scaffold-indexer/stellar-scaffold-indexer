@@ -43,6 +43,7 @@ stellar-scaffold-indexer/
   .github/
     ISSUE_TEMPLATE/               bug report, feature request
     PULL_REQUEST_TEMPLATE.md
+    CODEOWNERS, dependabot.yml    who reviews; monthly version updates
     workflows/ci.yml              tests on Linux, Windows, macOS; fmt and clippy; minimum Rust build; roadmap check
     workflows/e2e.yml             against a real local node: on code changes, weekly, on demand
 ```
