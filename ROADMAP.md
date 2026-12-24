@@ -27,7 +27,7 @@ Documents, checks and housekeeping. Nothing here changes behaviour.
 - [x] 0.4 The pull request template and CONTRIBUTING ask about this file; the README links the documents (S, 2026-12-20)
 - [x] 0.5 CODEOWNERS (S, 2026-12-24)
 - [x] 0.6 Dependabot for Cargo and the GitHub Actions pins. Its pull requests will not touch this file, so decide how the roadmap check treats them (S, 2026-12-24)
-- [ ] 0.7 Pin the GitHub Actions to commit hashes instead of tags (S)
+- [x] 0.7 Pin the GitHub Actions to commit hashes instead of tags (S, 2026-12-24)
 - [ ] 0.8 Turn on GitHub's private vulnerability reporting, which SECURITY.md tells people to use (S, a repository setting, the owner's)
 - [ ] 0.9 Add topics and a homepage to the repository (S, the owner's)
 
@@ -91,6 +91,7 @@ other chains.
 
 | Date | Change |
 |---|---|
+| 2026-12-24 | GitHub Actions pinned to commit hashes: 0.7 done |
 | 2026-12-24 | Monthly Dependabot updates added, and the roadmap check lets its commits through: 0.6 done |
 | 2026-12-24 | CODEOWNERS added: 0.5 done |
 | 2026-12-20 | Roadmap created; 0.1 to 0.4 done |
