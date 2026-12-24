@@ -28,8 +28,8 @@ Documents, checks and housekeeping. Nothing here changes behaviour.
 - [x] 0.5 CODEOWNERS (S, 2026-12-24)
 - [x] 0.6 Dependabot for Cargo and the GitHub Actions pins. Its pull requests will not touch this file, so decide how the roadmap check treats them (S, 2026-12-24)
 - [x] 0.7 Pin the GitHub Actions to commit hashes instead of tags (S, 2026-12-24)
-- [x] 0.8 Turn on GitHub's private vulnerability reporting, which SECURITY.md tells people to use (S, 2026-12-24), a repository setting, the owner's
-- [x] 0.9 Add topics to the repository (there is no website yet to link) (S, 2026-12-24), the owner's
+- [x] 0.8 Turn on GitHub's private vulnerability reporting, which SECURITY.md tells people to use (S, 2026-12-24)
+- [x] 0.9 Add topics to the repository (there is no website yet to link) (S, 2026-12-24)
 
 ## Phase 1: it survives a long-running project
 
