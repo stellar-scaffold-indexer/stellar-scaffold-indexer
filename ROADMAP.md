@@ -25,7 +25,7 @@ Documents, checks and housekeeping. Nothing here changes behaviour.
 - [x] 0.2 AGENTS.md and CLAUDE.md, including the rule that every contribution updates this file (S, 2026-12-20)
 - [x] 0.3 CI fails when a change neither updates this file nor says why (S, 2026-12-20)
 - [x] 0.4 The pull request template and CONTRIBUTING ask about this file; the README links the documents (S, 2026-12-20)
-- [ ] 0.5 CODEOWNERS (S)
+- [x] 0.5 CODEOWNERS (S, 2026-12-24)
 - [ ] 0.6 Dependabot for Cargo and the GitHub Actions pins. Its pull requests will not touch this file, so decide how the roadmap check treats them (S)
 - [ ] 0.7 Pin the GitHub Actions to commit hashes instead of tags (S)
 - [ ] 0.8 Turn on GitHub's private vulnerability reporting, which SECURITY.md tells people to use (S, a repository setting, the owner's)
@@ -91,4 +91,5 @@ other chains.
 
 | Date | Change |
 |---|---|
+| 2026-12-24 | CODEOWNERS added: 0.5 done |
 | 2026-12-20 | Roadmap created; 0.1 to 0.4 done |
