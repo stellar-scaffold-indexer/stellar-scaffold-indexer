@@ -11,11 +11,11 @@ The rest of the documentation: [`PRD`](docs/PRD.md), [`ARCHITECTURE`](docs/ARCHI
 [`ESSENTIALS`](docs/ARCHITECTURE_ESSENTIALS.md), [`structure`](docs/project_structure.md),
 [`LIMITATIONS`](docs/LIMITATIONS.md), [`THREAT_MODEL`](docs/THREAT_MODEL.md).
 
-## Where it stands (20 December 2026)
+## Where it stands (24 December 2026)
 
 Built and tested: the Scaffold hook, durable polling with gap reporting, the decoder, the HTTP API,
 the TypeScript generator, `track`, retries, schema migrations, an end-to-end run against a local
-node. Version 0.2.2 is released; one fix is waiting on main. Never run on mainnet. No outside user yet.
+node. Version 0.2.3 is released. Never run on mainnet. No outside user yet.
 
 ## Phase 0: the project is easy to enter
 
@@ -40,7 +40,7 @@ Problems found by reading the code, all described in [`LIMITATIONS`](docs/LIMITA
 - [ ] 1.3 Show the database's size and event count in `status` and `/status` (S)
 - [ ] 1.4 Decide what to do with the three value kinds that are stored as unsupported: decode them, or say in the README why they will not be (S)
 - [ ] 1.5 An `untrack` command for contracts that were removed from `scaffold.yml` (M)
-- [ ] 1.6 Release 0.2.3 with the fix for the browser preflight headers (S, needs the owner's yes)
+- [x] 1.6 Release 0.2.3 with the fix for the browser preflight headers (S, 2026-12-24)
 
 ## Phase 2: it keeps working when Scaffold and the node move
 
@@ -91,6 +91,7 @@ other chains.
 
 | Date | Change |
 |---|---|
+| 2026-12-24 | Version 0.2.3 released with the browser preflight fix: 1.6 done |
 | 2026-12-24 | Private vulnerability reporting and topics switched on: 0.8 and 0.9 done |
 | 2026-12-24 | GitHub Actions pinned to commit hashes: 0.7 done |
 | 2026-12-24 | Monthly Dependabot updates added, and the roadmap check lets its commits through: 0.6 done |
