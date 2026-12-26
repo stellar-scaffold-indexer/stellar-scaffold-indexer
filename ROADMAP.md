@@ -11,11 +11,11 @@ The rest of the documentation: [`PRD`](docs/PRD.md), [`ARCHITECTURE`](docs/ARCHI
 [`ESSENTIALS`](docs/ARCHITECTURE_ESSENTIALS.md), [`structure`](docs/project_structure.md),
 [`LIMITATIONS`](docs/LIMITATIONS.md), [`THREAT_MODEL`](docs/THREAT_MODEL.md).
 
-## Where it stands (24 December 2026)
+## Where it stands (26 December 2026)
 
 Built and tested: the Scaffold hook, durable polling with gap reporting, the decoder, the HTTP API,
 the TypeScript generator, `track`, retries, schema migrations, an end-to-end run against a local
-node. Version 0.2.3 is released. Never run on mainnet. No outside user yet.
+node. Version 0.2.4 is released. Never run on mainnet. No outside user yet.
 
 ## Phase 0: the project is easy to enter
 
@@ -44,7 +44,7 @@ Problems found by reading the code, all described in [`LIMITATIONS`](docs/LIMITA
 - [x] 1.7 A gap is cleared once its ledgers have been read, for example after a `rescan` against a node that keeps more (S, 2026-12-26)
 - [x] 1.8 Ledgers a node drops while it is answering are recorded as a gap (S, 2026-12-26)
 - [x] 1.9 The first scan of a contract goes back at most 500,000 ledgers and records the rest as not read, so a node with all history is not read from its first ledger (S, 2026-12-26)
-- [ ] 1.10 Release 0.2.4 with the three history fixes (S)
+- [x] 1.10 Release 0.2.4 with the three history fixes (S, 2026-12-26)
 
 ## Phase 2: it keeps working when Scaffold and the node move
 
@@ -95,6 +95,7 @@ other chains.
 
 | Date | Change |
 |---|---|
+| 2026-12-26 | Version 0.2.4 released; the README installs that tag: 1.10 done |
 | 2026-12-26 | Version 0.2.4 prepared, with a test from a skipped first scan to the old events arriving: 1.10 added |
 | 2026-12-26 | The first scan is bounded: 1.9 done |
 | 2026-12-26 | Ledgers dropped during a request are recorded: 1.8 done |
