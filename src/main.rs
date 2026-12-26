@@ -307,7 +307,7 @@ fn run(cli: Cli) -> Result<(), String> {
             for c in rows {
                 db.set_position(&c.contract_id, Some(from_ledger), None)?;
                 println!(
-                    "{} ({}) will be scanned again from ledger {from_ledger}",
+                    "{} ({}) will be read again from ledger {from_ledger} by the next `sync`, or by a running `serve`",
                     c.name,
                     short(&c.contract_id)
                 );

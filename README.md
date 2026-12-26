@@ -12,7 +12,7 @@ This extension does that job once, inside the Scaffold build:
 
 - **No setup per contract.** After each deploy, Scaffold hands the extension the contract id, its Wasm and the RPC URL. The extension starts tracking the contract and reads the event declarations from its spec.
 - **Durable.** Events and the scan position are saved together in one transaction, so a restart resumes exactly where it stopped: no duplicates, no misses.
-- **Gaps are reported, never silent.** Before every request the indexer checks the oldest ledger the node still holds. If its position is older, the skipped ledger range is stored as a gap, logged as a warning, and returned by `/status` until those ledgers are read (by a `rescan` against a node that still has them). This also catches providers that answer an out-of-range request with an empty success instead of an error.
+- **Gaps are reported, never silent.** Before every request the indexer checks the oldest ledger the node still holds. If its position is older, the skipped ledger range is stored as a gap, logged as a warning, and returned by `/status` until those ledgers are read (after a `rescan`, against a node that still has them). This also catches providers that answer an out-of-range request with an empty success instead of an error.
 - **Decoded with the contract's own spec.** Events are matched to the contract's `#[contractevent]` declarations using the same rules as `parseEvent` in js-stellar-sdk, and stored with their params by name. Events that match no declaration are kept raw, never dropped.
 - **Follows redeploys.** A fresh deploy replaces the previous deployment of the same contract; a network reset (restarted local quickstart, testnet reset) is detected and the stale contract is no longer polled.
 - **Typed frontend queries.** Each deploy writes `app-lib/indexer/<contract>.ts` with an interface per event and a small client for the local API.
@@ -85,7 +85,7 @@ The default folder `.scaffold-indexer/` writes its own `.gitignore` (it holds th
 | `serve --from-scaffold` / `sync --from-scaffold` `[--network N]` | First track the contracts pinned in `scaffold.yml`, and poll with the RPC headers from the Scaffold config (see below). |
 | `status` | Tracked contracts, event counts, how far each is scanned, and gaps. |
 | `track <contract-id> --name N [--network testnet] [--from-ledger L] [--wasm file]` | Start indexing a contract Scaffold fires no hook for (see below). |
-| `rescan <name-or-id> --from-ledger N` | Scan a contract again from ledger `N` (stored events are kept; duplicates are ignored). |
+| `rescan <name-or-id> --from-ledger N` | Move a contract back to ledger `N`. The next `sync`, or a running `serve`, reads from there; `rescan` itself fetches nothing. One `sync` covers at most about 500,000 ledgers, so repeat it for a longer range. Stored events are kept and duplicates ignored. |
 | `manifest`, `post-deploy` | Called by Scaffold. |
 
 All accept `--project <dir>` and `--db <path>`.

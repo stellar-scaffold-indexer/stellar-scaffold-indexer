@@ -40,7 +40,7 @@ pub const GAP_REASON: &str =
 const FIRST_SCAN_LEDGERS: u32 = 500_000;
 
 /// Why the first scan left older ledgers out; shown like `GAP_REASON`.
-pub const NOT_READ_REASON: &str = "older than the first scan goes, so not read yet; `rescan` with --from-ledger reads them if the node holds them";
+pub const NOT_READ_REASON: &str = "older than the first scan goes, so not read yet; `rescan` with --from-ledger, then `sync` or a running `serve`, reads them if the node holds them";
 
 /// Upper bound on requests per contract per poll, so one contract with a
 /// long backlog cannot starve the others. The next poll continues.
@@ -104,7 +104,7 @@ pub fn poll_contract(
                 if s > health.oldest_ledger {
                     let (from, to) = (health.oldest_ledger, s - 1);
                     log(format!(
-                        "WARNING {} ({}): the first scan starts at ledger {s}, so ledgers {from}-{to} were not read. To read them: stellar-scaffold-indexer rescan {} --from-ledger {from}",
+                        "WARNING {} ({}): the first scan starts at ledger {s}, so ledgers {from}-{to} were not read. To read them: stellar-scaffold-indexer rescan {} --from-ledger {from}, then `sync` (or leave `serve` running)",
                         c.name,
                         short(&c.contract_id),
                         c.contract_id
@@ -728,6 +728,32 @@ pub(crate) mod tests {
             logs[0].contains(&format!("rescan {CID} --from-ledger 2")),
             "{logs:?}"
         );
+    }
+
+    #[test]
+    fn what_the_first_scan_left_out_is_read_after_a_rescan() {
+        let node = FakeNode::new(
+            vec![transfer_event(10, 1, 1), transfer_event(900_000, 1, 2)],
+            2,
+            1_200_000,
+        );
+        let mut db = Db::memory();
+        track(&db, None);
+        let mut logs = vec![];
+        let health = node.health().unwrap();
+        poll_contract(&mut db, &node, health, CID, 1000, &mut |l| logs.push(l)).unwrap();
+        assert_eq!(all(&db).len(), 1, "the old event is skipped at first");
+        assert!(logs[0].contains("then `sync`"), "{logs:?}");
+
+        // `rescan --from-ledger 2` only moves the position: nothing is read yet.
+        db.set_position(CID, Some(2), None).unwrap();
+        assert_eq!(all(&db).len(), 1);
+        // One poll covers 500,000 ledgers, so this range needs more than one.
+        assert!(!poll(&mut db, &node, 1000).caught_up);
+        assert_eq!(all(&db).len(), 2, "the old event is read");
+        assert_eq!(gap_ranges(&db), vec![(500_002, 700_000)]);
+        poll(&mut db, &node, 1000);
+        assert_eq!(gap_ranges(&db), vec![]);
     }
 
     #[test]
