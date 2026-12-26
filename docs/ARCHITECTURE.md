@@ -56,7 +56,7 @@ is never edited or reordered. A database from a newer version is refused with a 
 One poll of one contract (`indexer::poll_contract`):
 
 1. If the contract was scanned past the node's latest ledger plus a margin of 10, the network was reset: mark it inactive and stop.
-2. Pick the position: the stored cursor, else the stored start ledger, else the oldest ledger the node holds.
+2. Pick the position: the stored cursor, else the stored start ledger, else the oldest ledger the node holds, at most 500,000 back (the rest is recorded as not read).
 3. If the position is older than the node's oldest ledger, record the skipped range as a **gap**, warn, and continue from the oldest ledger. This check runs before every request, because some providers answer an out-of-range request with an empty success.
 4. Ask `getEvents`. A full page continues after its last event's id; a short page means the window (at most 10,000 ledgers) was read completely and the next start is the following ledger.
 5. Decode each event with the contract's declarations and save the page, the new position and the scan mark **in one transaction**.

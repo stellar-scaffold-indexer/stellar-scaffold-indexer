@@ -98,7 +98,7 @@ Scaffold calls the extension only for contracts it deploys itself. A contract pi
 stellar-scaffold-indexer track CB2PW…ASAY --name token --network testnet
 ```
 
-The event declarations are read from the contract's code on the RPC node, the same TypeScript client is written to `app-lib/indexer`, and `serve` or `sync` indexes it from the oldest ledger the node holds (or from `--from-ledger`). Notes:
+The event declarations are read from the contract's code on the RPC node, the same TypeScript client is written to `app-lib/indexer`, and `serve` or `sync` indexes it from the oldest ledger the node holds, at most 500,000 ledgers back (or from `--from-ledger`). Notes:
 
 - `testnet` and `local` have default RPC URLs. `mainnet` and `futurenet` need `--rpc-url` (a provider of your choice); any other network name needs `--rpc-url` and `--passphrase`. `--env` sets the label stored for the contract if it should differ from `--network`.
 - If the node no longer holds the contract's code, pass the Wasm yourself with `--wasm path/to/contract.wasm`.
@@ -150,7 +150,7 @@ Integers wider than 32 bits are decimal strings, bytes are hex, addresses are st
 | Situation | Start |
 | --- | --- |
 | Fresh deploy | 720 ledgers (about an hour) before the hook ran, to keep events from the constructor and `after_deploy` calls. |
-| Contract already deployed when the extension was added | The oldest ledger the RPC node holds, so the retained history is backfilled. |
+| Contract already deployed when the extension was added | The oldest ledger the RPC node holds, but at most 500,000 ledgers back (about a month). Older ledgers the node holds are recorded as not read; `rescan` reads them. |
 | Upgrade, or an unchanged contract already tracked | Where it left off. |
 
 ## Limits

@@ -34,6 +34,14 @@ const RESET_MARGIN: u32 = 10;
 pub const GAP_REASON: &str =
     "the RPC node no longer held these ledgers, so events in them were not indexed";
 
+/// How far back the first scan of a contract goes when nobody said where to
+/// start: about a month of ledgers, which one round of requests covers. A node
+/// that keeps all history would otherwise be read from the first ledger ever.
+const FIRST_SCAN_LEDGERS: u32 = 500_000;
+
+/// Why the first scan left older ledgers out; shown like `GAP_REASON`.
+pub const NOT_READ_REASON: &str = "older than the first scan goes, so not read yet; `rescan` with --from-ledger reads them if the node holds them";
+
 /// Upper bound on requests per contract per poll, so one contract with a
 /// long backlog cannot starve the others. The next poll continues.
 const MAX_REQUESTS_PER_POLL: usize = 50;
@@ -89,7 +97,21 @@ pub fn poll_contract(
             },
             (None, Some(s)) => (Position::StartLedger(s), s),
             (None, None) => {
-                let s = health.oldest_ledger;
+                let s = health
+                    .latest_ledger
+                    .saturating_sub(FIRST_SCAN_LEDGERS - 1)
+                    .max(health.oldest_ledger);
+                if s > health.oldest_ledger {
+                    let (from, to) = (health.oldest_ledger, s - 1);
+                    log(format!(
+                        "WARNING {} ({}): the first scan starts at ledger {s}, so ledgers {from}-{to} were not read. To read them: stellar-scaffold-indexer rescan {} --from-ledger {from}",
+                        c.name,
+                        short(&c.contract_id),
+                        c.contract_id
+                    ));
+                    db.record_gap(&c.contract_id, from, to, NOT_READ_REASON)?;
+                    report.gaps.push((from, to));
+                }
                 c.start_ledger = Some(s);
                 db.set_position(&c.contract_id, Some(s), None)?;
                 (Position::StartLedger(s), s)
@@ -683,6 +705,50 @@ pub(crate) mod tests {
         node.silent = false;
         poll_contract(&mut db, &Moved(&node), health, CID, 10, &mut |_| {}).unwrap();
         assert_eq!(gap_ranges(&db), vec![(100, 149)]);
+    }
+
+    #[test]
+    fn the_first_scan_of_a_full_history_node_is_bounded_and_says_so() {
+        let node = FakeNode::new(
+            vec![transfer_event(10, 1, 1), transfer_event(65_900_000, 1, 2)],
+            2,
+            66_000_000,
+        );
+        let mut db = Db::memory();
+        track(&db, None);
+        let mut logs = vec![];
+        let health = node.health().unwrap();
+        let r = poll_contract(&mut db, &node, health, CID, 1000, &mut |l| logs.push(l)).unwrap();
+        assert!(r.caught_up, "one round is enough: {r:?}");
+        assert_eq!(*node.requests.borrow(), 50);
+        assert_eq!(r.inserted, 1);
+        assert_eq!(gap_ranges(&db), vec![(2, 65_500_000)]);
+        assert_eq!(db.gaps(CID).unwrap()[0].reason, NOT_READ_REASON);
+        assert!(
+            logs[0].contains(&format!("rescan {CID} --from-ledger 2")),
+            "{logs:?}"
+        );
+    }
+
+    #[test]
+    fn a_start_somebody_chose_is_not_moved_and_a_short_history_is_read_whole() {
+        let node = FakeNode::new(vec![], 2, 66_000_000);
+        let mut db = Db::memory();
+        track(&db, Some(1_000));
+        poll(&mut db, &node, 1000);
+        assert_eq!(gap_ranges(&db), vec![]);
+        assert_eq!(
+            db.contract(CID).unwrap().unwrap().start_ledger,
+            Some(501_000)
+        );
+
+        // Exactly as much history as the first scan reads: nothing is left out.
+        let node = FakeNode::new(vec![transfer_event(2, 1, 1)], 2, 500_001);
+        let mut db = Db::memory();
+        track(&db, None);
+        let r = poll(&mut db, &node, 1000);
+        assert!(r.caught_up);
+        assert_eq!((r.inserted, gap_ranges(&db)), (1, vec![]));
     }
 
     #[test]

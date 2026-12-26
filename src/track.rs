@@ -145,7 +145,7 @@ pub fn track(
         }
         (None, false) => {
             row.start_ledger = None;
-            "from the oldest ledger the node holds".into()
+            "from the oldest ledger the node holds (at most 500000 back)".into()
         }
         (None, true) => "continuing where it left off".into(),
     };
@@ -347,8 +347,9 @@ mod tests {
         )
         .unwrap();
         assert!(
-            out.iter()
-                .any(|l| l.contains("from the oldest ledger the node holds; 1 event declaration")),
+            out.iter().any(|l| l.contains(
+                "from the oldest ledger the node holds (at most 500000 back); 1 event declaration"
+            )),
             "{out:?}"
         );
         assert!(root.join("app-lib/indexer/token.ts").is_file());

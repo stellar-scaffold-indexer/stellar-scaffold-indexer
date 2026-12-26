@@ -43,6 +43,7 @@ Problems found by reading the code, all described in [`LIMITATIONS`](docs/LIMITA
 - [x] 1.6 Release 0.2.3 with the fix for the browser preflight headers (S, 2026-12-24)
 - [x] 1.7 A gap is cleared once its ledgers have been read, for example after a `rescan` against a node that keeps more (S, 2026-12-26)
 - [x] 1.8 Ledgers a node drops while it is answering are recorded as a gap (S, 2026-12-26)
+- [x] 1.9 The first scan of a contract goes back at most 500,000 ledgers and records the rest as not read, so a node with all history is not read from its first ledger (S, 2026-12-26)
 
 ## Phase 2: it keeps working when Scaffold and the node move
 
@@ -93,6 +94,7 @@ other chains.
 
 | Date | Change |
 |---|---|
+| 2026-12-26 | The first scan is bounded: 1.9 done |
 | 2026-12-26 | Ledgers dropped during a request are recorded: 1.8 done |
 | 2026-12-26 | A gap is cleared once its ledgers are read: 1.7 done |
 | 2026-12-24 | Version 0.2.3 released with the browser preflight fix: 1.6 done |

@@ -136,7 +136,7 @@ enum Command {
         rpc_url: Option<String>,
         #[arg(long, conflicts_with = "from_scaffold")]
         passphrase: Option<String>,
-        /// First ledger to index; without it, the oldest ledger the node holds.
+        /// First ledger to index; without it, the oldest the node holds, at most 500000 back.
         #[arg(long)]
         from_ledger: Option<u32>,
         /// Read the event declarations from this Wasm file instead of the node.

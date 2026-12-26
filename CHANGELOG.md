@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On a node that keeps all history, a newly tracked contract was read from the first ledger ever. The first scan now goes back at most 500,000 ledgers (about a month) and records the older ledgers as not read, with the `rescan` command that reads them.
 - If a node stopped holding ledgers between the check and its answer, they were counted as read without a warning. They are now recorded as a gap.
 - A gap stayed in `status` after `rescan` had read the missing ledgers. Ledgers that are read now leave the gap, which shrinks, splits or goes. A gap left behind by an earlier version goes when you rescan it again.
 

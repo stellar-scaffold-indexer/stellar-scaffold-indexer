@@ -145,14 +145,14 @@ pub fn post_deploy(ctx: &DeployContext, rpc: &dyn Rpc) -> Result<Vec<String>, St
             row.scanned_through = None;
             match row.start_ledger {
                 Some(l) => format!("from ledger {l}"),
-                None => "from the oldest ledger the node holds".into(),
+                None => "from the oldest ledger the node holds (at most 500000 back)".into(),
             }
         }
         _ if existing.is_none() => {
             // Already deployed before the indexer was added: index all the
             // history the node still holds.
             row.start_ledger = None;
-            "from the oldest ledger the node holds".into()
+            "from the oldest ledger the node holds (at most 500000 back)".into()
         }
         _ => "continuing where it left off".into(),
     };
