@@ -162,6 +162,16 @@ pub fn poll_contract(
                 .map_or(0, |ev| ev.ledger.saturating_sub(1)),
         };
         // If the node dropped ledgers while answering, those were not read.
+        if pos_ledger < health.oldest_ledger {
+            let (from, to) = (pos_ledger, health.oldest_ledger - 1);
+            log(format!(
+                "WARNING {} ({}): the RPC node dropped ledgers {from}-{to} while answering, so events in them were not indexed",
+                c.name,
+                short(&c.contract_id)
+            ));
+            db.record_gap(&c.contract_id, from, to, GAP_REASON)?;
+            report.gaps.push((from, to));
+        }
         let first = pos_ledger.max(health.oldest_ledger);
         let read = (first <= finished).then_some((first, finished));
         match window_end {
@@ -646,6 +656,33 @@ pub(crate) mod tests {
         node.oldest = 250;
         poll(&mut db, &node, 2);
         assert_eq!(gap_ranges(&db), vec![(200, 249)]);
+    }
+
+    #[test]
+    fn ledgers_the_node_drops_while_answering_become_a_gap() {
+        let mut node = FakeNode::new(vec![], 150, 400);
+        let health = Health {
+            oldest_ledger: 100,
+            latest_ledger: 400,
+        };
+        let mut db = Db::memory();
+        track(&db, Some(100));
+        // The answer to the request from 100 says the node now starts at 150.
+        struct Moved<'a>(&'a FakeNode);
+        impl Rpc for Moved<'_> {
+            fn contract_code(&self, c: &str) -> Result<crate::rpc::ContractCode, RpcError> {
+                self.0.contract_code(c)
+            }
+            fn health(&self) -> Result<Health, RpcError> {
+                self.0.health()
+            }
+            fn get_events(&self, c: &str, _: &Position, l: u32) -> Result<EventsPage, RpcError> {
+                self.0.get_events(c, &Position::StartLedger(150), l)
+            }
+        }
+        node.silent = false;
+        poll_contract(&mut db, &Moved(&node), health, CID, 10, &mut |_| {}).unwrap();
+        assert_eq!(gap_ranges(&db), vec![(100, 149)]);
     }
 
     #[test]

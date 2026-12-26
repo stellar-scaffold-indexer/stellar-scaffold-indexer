@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- If a node stopped holding ledgers between the check and its answer, they were counted as read without a warning. They are now recorded as a gap.
 - A gap stayed in `status` after `rescan` had read the missing ledgers. Ledgers that are read now leave the gap, which shrinks, splits or goes. A gap left behind by an earlier version goes when you rescan it again.
 
 ## 0.2.3 - 2026-12-24
