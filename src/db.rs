@@ -188,6 +188,61 @@ fn e(err: rusqlite::Error) -> String {
     format!("database: {err}")
 }
 
+fn gaps_of(conn: &Connection, id: &str) -> R<Vec<Gap>> {
+    let mut st = conn
+        .prepare("SELECT from_ledger, to_ledger, detected_at, reason FROM gaps WHERE contract_id = ?1 ORDER BY from_ledger")
+        .map_err(e)?;
+    st.query_map([id], |r| {
+        Ok(Gap {
+            from_ledger: r.get(0)?,
+            to_ledger: r.get(1)?,
+            detected_at: r.get::<_, i64>(2)? as u64,
+            reason: r.get(3)?,
+        })
+    })
+    .map_err(e)?
+    .collect::<Result<_, _>>()
+    .map_err(e)
+}
+
+fn insert_gap(
+    conn: &Connection,
+    id: &str,
+    from: u32,
+    to: u32,
+    detected: u64,
+    reason: &str,
+) -> R<()> {
+    conn.execute(
+        "INSERT INTO gaps (contract_id, from_ledger, to_ledger, detected_at, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![id, from, to, detected as i64, reason],
+    )
+    .map(|_| ())
+    .map_err(e)
+}
+
+/// Takes ledgers `from..=to` out of a contract's gaps: a gap inside the range
+/// goes, one that reaches past it shrinks, and one around it splits in two.
+fn cut_gaps(conn: &Connection, id: &str, from: u32, to: u32) -> R<()> {
+    for g in gaps_of(conn, id)? {
+        if g.to_ledger < from || g.from_ledger > to {
+            continue;
+        }
+        conn.execute(
+            "DELETE FROM gaps WHERE contract_id = ?1 AND from_ledger = ?2 AND to_ledger = ?3",
+            params![id, g.from_ledger, g.to_ledger],
+        )
+        .map_err(e)?;
+        if g.from_ledger < from {
+            insert_gap(conn, id, g.from_ledger, from - 1, g.detected_at, &g.reason)?;
+        }
+        if g.to_ledger > to {
+            insert_gap(conn, id, to + 1, g.to_ledger, g.detected_at, &g.reason)?;
+        }
+    }
+    Ok(())
+}
+
 impl Db {
     pub fn open(path: &Path) -> R<Db> {
         if let Some(dir) = path.parent()
@@ -405,60 +460,31 @@ impl Db {
     /// same history again (for example `rescan`) never piles up duplicates.
     pub fn record_gap(&self, id: &str, from: u32, to: u32, reason: &str) -> R<()> {
         let tx = self.conn.unchecked_transaction().map_err(e)?;
-        let (mut lo, mut hi, mut detected) = (i64::from(from), i64::from(to), now() as i64);
-        let touching: Vec<(i64, i64, i64)> = {
-            let mut st = tx
-                .prepare(
-                    "SELECT from_ledger, to_ledger, detected_at FROM gaps \
-                     WHERE contract_id = ?1 AND from_ledger <= ?3 + 1 AND to_ledger >= ?2 - 1",
-                )
-                .map_err(e)?;
-            st.query_map(params![id, lo, hi], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
-            .map_err(e)?
-            .collect::<Result<_, _>>()
-            .map_err(e)?
-        };
-        for (f, t, d) in touching {
-            lo = lo.min(f);
-            hi = hi.max(t);
-            detected = detected.min(d);
+        let (mut lo, mut hi, mut detected) = (from, to, now());
+        for g in gaps_of(&tx, id)? {
+            let touches =
+                g.from_ledger <= to.saturating_add(1) && g.to_ledger >= from.saturating_sub(1);
+            if touches && g.reason == reason {
+                lo = lo.min(g.from_ledger);
+                hi = hi.max(g.to_ledger);
+                detected = detected.min(g.detected_at);
+            }
         }
-        tx.execute(
-            "DELETE FROM gaps WHERE contract_id = ?1 AND from_ledger <= ?3 + 1 AND to_ledger >= ?2 - 1",
-            params![id, lo, hi],
-        )
-        .map_err(e)?;
-        tx.execute(
-            "INSERT INTO gaps (contract_id, from_ledger, to_ledger, detected_at, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![id, lo, hi, detected, reason],
-        )
-        .map_err(e)?;
+        // Also cuts the range out of gaps with another reason, so no ledger is
+        // ever reported twice.
+        cut_gaps(&tx, id, lo, hi)?;
+        insert_gap(&tx, id, lo, hi, detected, reason)?;
         tx.commit().map_err(e)
     }
 
     pub fn gaps(&self, id: &str) -> R<Vec<Gap>> {
-        let mut st = self
-            .conn
-            .prepare("SELECT from_ledger, to_ledger, detected_at, reason FROM gaps WHERE contract_id = ?1 ORDER BY from_ledger")
-            .map_err(e)?;
-        st.query_map([id], |r| {
-            Ok(Gap {
-                from_ledger: r.get(0)?,
-                to_ledger: r.get(1)?,
-                detected_at: r.get::<_, i64>(2)? as u64,
-                reason: r.get(3)?,
-            })
-        })
-        .map_err(e)?
-        .collect::<Result<_, _>>()
-        .map_err(e)
+        gaps_of(&self.conn, id)
     }
 
     /// Stores a page of events and the scan position after it in one
     /// transaction, so a crash can never leave the position ahead of the
-    /// events.
+    /// events. `read` is the range of ledgers this page finished: they are no
+    /// longer missing, so they leave the contract's gaps in the same step.
     pub fn save_page(
         &mut self,
         id: &str,
@@ -466,6 +492,7 @@ impl Db {
         start_ledger: Option<u32>,
         cursor: Option<&str>,
         scanned_through: Option<u32>,
+        read: Option<(u32, u32)>,
     ) -> R<usize> {
         let tx = self.conn.transaction().map_err(e)?;
         let mut inserted = 0;
@@ -501,6 +528,9 @@ impl Db {
             params![id, start_ledger, cursor, scanned_through, now() as i64],
         )
         .map_err(e)?;
+        if let Some((from, to)) = read {
+            cut_gaps(&tx, id, from, to)?;
+        }
         tx.commit().map_err(e)?;
         Ok(inserted)
     }
@@ -675,6 +705,49 @@ mod tests {
         // One range bridging both joins them.
         db.record_gap("C1", 9400, 20100, "r").unwrap();
         assert_eq!(ranges(&db), vec![(1000, 21000)]);
+    }
+
+    #[test]
+    fn a_gap_with_another_reason_is_not_merged_and_no_ledger_is_in_two() {
+        let db = Db::memory();
+        db.record_gap("C1", 1, 1000, "a").unwrap();
+        db.record_gap("C1", 400, 600, "b").unwrap();
+        let got: Vec<_> = db
+            .gaps("C1")
+            .unwrap()
+            .into_iter()
+            .map(|g| (g.from_ledger, g.to_ledger, g.reason))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (1, 399, "a".to_string()),
+                (400, 600, "b".to_string()),
+                (601, 1000, "a".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn ledgers_that_were_read_leave_the_gap() {
+        for (read, left) in [
+            ((100, 200), vec![]),
+            ((50, 300), vec![]),
+            ((100, 150), vec![(151, 200)]),
+            ((150, 200), vec![(100, 149)]),
+            ((120, 180), vec![(100, 119), (181, 200)]),
+            ((100, 100), vec![(101, 200)]),
+            ((201, 300), vec![(100, 200)]),
+            ((1, 99), vec![(100, 200)]),
+        ] {
+            let mut db = Db::memory();
+            db.record_gap("C1", 100, 200, "r").unwrap();
+            db.record_gap("C2", 100, 200, "r").unwrap();
+            db.save_page("C1", &[], None, None, None, Some(read))
+                .unwrap();
+            assert_eq!(ranges(&db), left, "read {read:?}");
+            assert_eq!(db.gaps("C2").unwrap().len(), 1);
+        }
     }
 
     #[test]

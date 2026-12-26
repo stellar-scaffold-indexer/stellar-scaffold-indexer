@@ -152,6 +152,18 @@ pub fn poll_contract(
                     .unwrap_or_else(|| pos_ledger.saturating_add(9_999).min(page.latest_ledger)),
             )
         };
+        // The last ledger this page finished. A full page may stop inside a
+        // ledger, so that one is not finished yet.
+        let finished = match window_end {
+            Some(end) => end,
+            None => page
+                .events
+                .last()
+                .map_or(0, |ev| ev.ledger.saturating_sub(1)),
+        };
+        // If the node dropped ledgers while answering, those were not read.
+        let first = pos_ledger.max(health.oldest_ledger);
+        let read = (first <= finished).then_some((first, finished));
         match window_end {
             None => {
                 let last = page.events.last().expect("a full page has events");
@@ -174,6 +186,7 @@ pub fn poll_contract(
             c.start_ledger,
             c.cursor.as_deref(),
             c.scanned_through,
+            read,
         )?;
         if let Some(end) = window_end
             && end >= page.latest_ledger
@@ -564,6 +577,77 @@ pub(crate) mod tests {
         assert_eq!((gaps[0].from_ledger, gaps[0].to_ledger), (100, 249));
     }
 
+    fn gap_ranges(db: &Db) -> Vec<(u32, u32)> {
+        db.gaps(CID)
+            .unwrap()
+            .iter()
+            .map(|g| (g.from_ledger, g.to_ledger))
+            .collect()
+    }
+
+    #[test]
+    fn a_rescan_that_finds_the_missing_history_clears_the_gap() {
+        let mut node = FakeNode::new(
+            vec![transfer_event(150, 1, 1), transfer_event(300, 1, 2)],
+            250,
+            500,
+        );
+        let mut db = Db::memory();
+        track(&db, Some(100));
+        poll(&mut db, &node, 1000);
+        assert_eq!(gap_ranges(&db), vec![(100, 249)]);
+        // Later the contract is read from a node that keeps more history.
+        node.oldest = 180;
+        db.set_position(CID, Some(100), None).unwrap();
+        poll(&mut db, &node, 1000);
+        assert_eq!(gap_ranges(&db), vec![(100, 179)], "only what was read");
+        node.oldest = 2;
+        db.set_position(CID, Some(100), None).unwrap();
+        poll(&mut db, &node, 1000);
+        assert_eq!(gap_ranges(&db), vec![]);
+        assert_eq!(all(&db).len(), 2);
+    }
+
+    #[test]
+    fn a_page_that_stops_inside_a_ledger_does_not_clear_that_ledger() {
+        // Three events in ledger 200: a page of two leaves it unfinished.
+        let mut node = FakeNode::new(
+            (0..3).map(|tx| transfer_event(200, tx + 1, 1)).collect(),
+            100,
+            400,
+        );
+        let mut db = Db::memory();
+        track(&db, Some(100));
+        db.record_gap(CID, 100, 300, GAP_REASON).unwrap();
+        let first = node
+            .get_events(CID, &Position::StartLedger(100), 2)
+            .unwrap();
+        // The node goes away after the first page.
+        struct OnePage(std::cell::RefCell<Option<EventsPage>>);
+        impl Rpc for OnePage {
+            fn contract_code(&self, _: &str) -> Result<crate::rpc::ContractCode, RpcError> {
+                unreachable!()
+            }
+            fn health(&self) -> Result<Health, RpcError> {
+                unreachable!()
+            }
+            fn get_events(&self, _: &str, _: &Position, _: u32) -> Result<EventsPage, RpcError> {
+                self.0
+                    .borrow_mut()
+                    .take()
+                    .ok_or_else(|| RpcError::Other("gone".into()))
+            }
+        }
+        let one = OnePage(std::cell::RefCell::new(Some(first)));
+        let health = node.health().unwrap();
+        assert!(poll_contract(&mut db, &one, health, CID, 2, &mut |_| {}).is_err());
+        assert_eq!(gap_ranges(&db), vec![(200, 300)]);
+        // It comes back, but no longer holds the ledger we stopped in.
+        node.oldest = 250;
+        poll(&mut db, &node, 2);
+        assert_eq!(gap_ranges(&db), vec![(200, 249)]);
+    }
+
     #[test]
     fn detects_the_gap_even_when_the_node_answers_out_of_range_with_success() {
         let mut node = FakeNode::new(vec![transfer_event(300, 1, 2)], 250, 500);
@@ -590,7 +674,7 @@ pub(crate) mod tests {
             .get_events(CID, &Position::StartLedger(100), 2)
             .unwrap();
         let stored: Vec<_> = page.events.iter().map(|e| to_stored(CID, e, &[])).collect();
-        db.save_page(CID, &stored, Some(100), Some(&page.cursor), Some(199))
+        db.save_page(CID, &stored, Some(100), Some(&page.cursor), Some(199), None)
             .unwrap();
         // Retention moves past ledger 200 before we poll again.
         node.oldest = 300;
@@ -608,7 +692,7 @@ pub(crate) mod tests {
         let node = FakeNode::new(vec![], 1, 40);
         let mut db = Db::memory();
         track(&db, Some(1));
-        db.save_page(CID, &[], Some(5_001), None, Some(5_000))
+        db.save_page(CID, &[], Some(5_001), None, Some(5_000), None)
             .unwrap();
         let r = poll(&mut db, &node, 1000);
         assert!(r.reset);

@@ -41,6 +41,7 @@ Problems found by reading the code, all described in [`LIMITATIONS`](docs/LIMITA
 - [ ] 1.4 Decide what to do with the three value kinds that are stored as unsupported: decode them, or say in the README why they will not be (S)
 - [ ] 1.5 An `untrack` command for contracts that were removed from `scaffold.yml` (M)
 - [x] 1.6 Release 0.2.3 with the fix for the browser preflight headers (S, 2026-12-24)
+- [x] 1.7 A gap is cleared once its ledgers have been read, for example after a `rescan` against a node that keeps more (S, 2026-12-26)
 
 ## Phase 2: it keeps working when Scaffold and the node move
 
@@ -91,6 +92,7 @@ other chains.
 
 | Date | Change |
 |---|---|
+| 2026-12-26 | A gap is cleared once its ledgers are read: 1.7 done |
 | 2026-12-24 | Version 0.2.3 released with the browser preflight fix: 1.6 done |
 | 2026-12-24 | Private vulnerability reporting and topics switched on: 0.8 and 0.9 done |
 | 2026-12-24 | GitHub Actions pinned to commit hashes: 0.7 done |

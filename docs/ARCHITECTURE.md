@@ -46,7 +46,7 @@ lived, polls and reads). They never share memory.
 |---|---|
 | `contracts` | one row per tracked contract id: name, network label (`env`), RPC URL, passphrase, Wasm hash, the contract's spec bytes, where to start, the cursor, how far it was scanned, whether it is active, the latest poll's health (`last_poll_at`, `last_ok_at`, `last_error`, `node_latest_ledger`) |
 | `events` | `(contract_id, id)` primary key; ledger, close time, transaction hash, success flag, declaration name, decoded `fields`, readable `topics` and `data`, and the raw XDR of topics and value |
-| `gaps` | `(contract_id, from_ledger, to_ledger, detected_at, reason)`; overlapping and neighbouring ranges are merged |
+| `gaps` | `(contract_id, from_ledger, to_ledger, detected_at, reason)`; overlapping and neighbouring ranges with the same reason are merged; ledgers that are read are cut out, in the same transaction as their events |
 
 The schema version is SQLite's `user_version` (currently 3). Migrations are an ordered list that
 is never edited or reordered. A database from a newer version is refused with a clear message.
