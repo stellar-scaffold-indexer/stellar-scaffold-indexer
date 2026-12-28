@@ -11,12 +11,76 @@
 ![Status](https://img.shields.io/badge/status-early%2C%20not%20audited-orange)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-lightgrey)](LICENSE)
 
-**Documentation:** [Install](#install) · [Use](#use) · [HTTP API](#http-api) · [Architecture](docs/ARCHITECTURE.md) ·
+**Documentation:** [See it work](#see-it-work) · [Install](#install) · [Use](#use) · [HTTP API](#http-api) · [Architecture](docs/ARCHITECTURE.md) ·
 [Limitations](docs/LIMITATIONS.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 **Built for Stellar.** A [Scaffold Stellar](https://github.com/stellar-scaffold/cli) extension, written in Rust, that keeps your Soroban contracts' events in a local SQLite database and serves them to your frontend, with TypeScript types generated from each contract's own event declarations. Tried on a local network, testnet and futurenet; mainnet is untried. Not audited.
 
 It answers [stellar-scaffold/cli#164](https://github.com/stellar-scaffold/cli/issues/164), "Collaborate with indexing solution to implement as an extension".
+
+## See it work
+
+A real run on Stellar testnet, 28 December 2026. The contract ([`CB5KL…YZKP`](https://stellar.expert/explorer/testnet/contract/CB5KLO2SGUSOCJJQMYHC4UOHAEJJ2ZHHV5KAYFNTP6SUEVN6WIMOYZKP)) declares one event:
+
+```rust
+#[contractevent]
+pub struct Pinged {
+    #[topic]
+    pub from: Address,
+    pub n: u32,
+}
+```
+
+It was called once with `7`: [the transaction](https://stellar.expert/explorer/testnet/tx/656221952276e7bcbad11841cbfa7fd7b4d13005f59612882648931d769d9b33). Then the indexer was pointed at the contract:
+
+```console
+$ stellar-scaffold-indexer track CB5KLO2SGUSOCJJQMYHC4UOHAEJJ2ZHHV5KAYFNTP6SUEVN6WIMOYZKP --name evtest --network testnet --project . --from-ledger 6490997 --port 8798
+indexer: tracking evtest (CB5KL…YZKP) on testnet from ledger 6490997; 1 event declaration
+indexer: wrote app-lib/indexer/evtest.ts
+$ stellar-scaffold-indexer sync --project .
+indexer: evtest (CB5KL…YZKP): +1 events
+$ stellar-scaffold-indexer serve --project . --port 8798
+```
+
+`GET http://127.0.0.1:8798/events?contract=evtest` returned:
+
+```json
+{
+  "events": [
+    {
+      "id": "0027878628423495680-0000000000",
+      "contractName": "evtest",
+      "contractId": "CB5KLO2SGUSOCJJQMYHC4UOHAEJJ2ZHHV5KAYFNTP6SUEVN6WIMOYZKP",
+      "name": "Pinged",
+      "fields": { "from": "GCKWMAUNRSDYOBM43ODD3ZTTW5JAJJRM5XP4BW2AUWVS644SVUQFBPTL", "n": 7 },
+      "topics": ["pinged", "GCKWMAUNRSDYOBM43ODD3ZTTW5JAJJRM5XP4BW2AUWVS644SVUQFBPTL"],
+      "data": { "n": 7 },
+      "ledger": 6490999,
+      "ledgerClosedAt": "2026-12-28T17:24:16Z",
+      "successful": true,
+      "txHash": "656221952276e7bcbad11841cbfa7fd7b4d13005f59612882648931d769d9b33"
+    }
+  ],
+  "next": null
+}
+```
+
+And the generated `app-lib/indexer/evtest.ts`, shortened, gives your frontend the types:
+
+```ts
+export interface PingedEvent {
+  /** topic, address (strkey) */
+  from: string;
+  /** data, U32 */
+  n: number;
+}
+
+export function evtestEvents(options?: IndexerOptions) {
+  return createIndexerClient<EvtestEvents>(contractName, options);
+}
+```
+
+In a Scaffold project you don't run `track` yourself: the deploy hook does it. Testnet is reset from time to time, and the links above stop working when that happens.
 
 ## Why
 
