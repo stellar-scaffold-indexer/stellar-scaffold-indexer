@@ -14,7 +14,7 @@ database, either it never happened or `/status` says the range was not read.
 
 | Layer | Choice | Why |
 |---|---|---|
-| Language | Rust 2024, minimum 1.88 | one binary that Scaffold can find on `PATH`; the Stellar types (`stellar-xdr` 30) are Rust |
+| Language | Rust 2024, minimum 1.89 | one binary that Scaffold can find on `PATH`; the Stellar types (`stellar-xdr` 30) are Rust |
 | Storage | SQLite through `rusqlite` 0.37 (bundled) | one file, no server, transactions |
 | HTTP server | `tiny_http` 0.12 | small and synchronous; the API is local |
 | HTTP client | `ureq` 3 | synchronous; redirects off; timeouts |

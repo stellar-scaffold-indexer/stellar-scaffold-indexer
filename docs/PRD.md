@@ -119,7 +119,7 @@ Status: **Built** (code, tests, and a run against a real local node), **Partial*
 | Correctness | no duplicates, no misses across restarts | tested against a fake node that follows `getEvents` rules, and against a real local node |
 | Cost | zero: a local file, a local server, no service | holds |
 | Security | see section 6 | reviewed once from a brief (v0.2.2), not an audit |
-| Portability | Linux, Windows, macOS; Rust 1.88 | CI runs all three, plus a minimum-version build |
+| Portability | Linux, Windows, macOS; Rust 1.89 | CI runs all three, plus a minimum-version build |
 | Install | `cargo install --git …` | compiles from source (5.5 to 12 minutes on a modest machine) |
 
 ## 8. Decisions that look like gaps

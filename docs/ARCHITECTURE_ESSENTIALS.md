@@ -5,7 +5,7 @@ The decisions that must not be broken by a change. Full reasoning is in
 
 ## Stack
 
-Rust 2024 (minimum 1.88) | SQLite via `rusqlite` (bundled) | `tiny_http` server | `ureq` client | `stellar-xdr` 30 | `wasmparser` | `stellar-scaffold-ext-types` 0.0.5 | GitHub Actions on Linux, Windows, macOS.
+Rust 2024 (minimum 1.89) | SQLite via `rusqlite` (bundled) | `tiny_http` server | `ureq` client | `stellar-xdr` 30 | `wasmparser` | `stellar-scaffold-ext-types` 0.0.5 | GitHub Actions on Linux, Windows, macOS.
 
 ## Invariants
 

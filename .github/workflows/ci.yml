@@ -31,12 +31,12 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
 
   msrv:
-    name: Minimum Rust version (1.88)
+    name: Minimum Rust version (1.89)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: rustup toolchain install 1.88.0 --profile minimal
-      - run: cargo +1.88.0 check --all-targets --locked
+      - run: rustup toolchain install 1.89.0 --profile minimal
+      - run: cargo +1.89.0 check --all-targets --locked
 
   roadmap:
     name: Roadmap updated

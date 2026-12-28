@@ -26,7 +26,7 @@ README, `CHANGELOG.md` and `docs/PRD.md`.
 cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked                      # about 98 tests, no network needed
-cargo +1.88.0 check --all-targets --locked   # the minimum supported Rust
+cargo +1.89.0 check --all-targets --locked   # the minimum supported Rust
 
 # ROADMAP.md updated, or a commit says why not (CI runs both)
 python3 scripts/check_roadmap.py origin/main

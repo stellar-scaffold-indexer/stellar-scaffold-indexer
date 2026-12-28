@@ -183,7 +183,7 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-Rust 1.88 or newer is required. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Rust 1.89 or newer is required. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 The tests run the poll loop against a fake RPC node that follows stellar-rpc's `getEvents` window and cursor rules, including the retention edge cases.
 

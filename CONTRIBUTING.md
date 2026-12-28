@@ -4,7 +4,7 @@ Thanks for looking at stellar-scaffold-indexer. This is a small project and chan
 
 ## Set up
 
-You need Rust 1.88 or newer.
+You need Rust 1.89 or newer.
 
 ```sh
 git clone https://github.com/stellar-scaffold-indexer/stellar-scaffold-indexer
@@ -20,7 +20,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
 ```
 
-CI runs the tests on Linux, Windows and macOS, and checks that the code builds on Rust 1.88.
+CI runs the tests on Linux, Windows and macOS, and checks that the code builds on Rust 1.89.
 
 ## How the code is laid out
 
