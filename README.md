@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/stellar-scaffold-indexer/.github/main/profile/logo.svg" alt="Scaffold indexer logo" width="128"></p>
+
 # stellar-scaffold-indexer: your Stellar contracts' events, kept and queryable
 
 [![Built for Stellar](https://img.shields.io/badge/built%20for-Stellar-000000?logo=stellar&logoColor=white)](https://stellar.org)
