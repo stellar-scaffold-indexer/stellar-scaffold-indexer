@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- A command run from a folder inside the project (such as `contracts/`) took that folder for the project: `status` showed nothing and `track` made a second database there. It now finds the project the way Scaffold does, by the nearest `scaffold.yml` or `environments.toml` above. `--project` still wins. A database an earlier version made inside a subfolder is no longer picked up from there; pass `--db` to read it.
+- Tried with Scaffold CLI 0.0.35: the deploy hook, a project whose Cargo workspace is in `contracts/`, and a project with pinned contracts only.
+
 ## 0.2.4 - 2026-12-26
 
 - On a node that keeps all history, a newly tracked contract was read from the first ledger ever. The first scan now goes back at most 500,000 ledgers (about a month) and records the older ledgers as not read, with the `rescan` command that reads them.

@@ -39,19 +39,28 @@ struct Cli {
 
 #[derive(clap::Args)]
 struct Location {
-    /// Project root (where scaffold.yml lives).
-    #[arg(long, default_value = ".")]
-    project: PathBuf,
+    /// Project root. By default the nearest folder, from here upwards, that has a
+    /// scaffold.yml or an environments.toml.
+    #[arg(long)]
+    project: Option<PathBuf>,
     /// Database file; defaults to <project>/.scaffold-indexer/events.sqlite.
     #[arg(long)]
     db: Option<PathBuf>,
 }
 
 impl Location {
+    /// `--project` as given, else the Scaffold project the current folder is in.
+    fn project(&self) -> PathBuf {
+        self.project.clone().unwrap_or_else(|| {
+            std::env::current_dir()
+                .map_or_else(|_| PathBuf::from("."), |dir| scaffold::project_root(&dir))
+        })
+    }
+
     fn db_path(&self) -> PathBuf {
         self.db
             .clone()
-            .unwrap_or_else(|| self.project.join(hooks::DEFAULT_DB))
+            .unwrap_or_else(|| self.project().join(hooks::DEFAULT_DB))
     }
 }
 
@@ -221,7 +230,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let auth = if from_scaffold {
                 prepare_from_scaffold(
                     &db,
-                    &loc.project,
+                    &loc.project(),
                     network.as_deref(),
                     None,
                     hooks::DEFAULT_PORT,
@@ -254,7 +263,7 @@ fn run(cli: Cli) -> Result<(), String> {
             if from_scaffold {
                 return match track_from_scaffold(
                     &db,
-                    &loc.project,
+                    &loc.project(),
                     network.as_deref(),
                     from_ledger,
                     port,
@@ -283,7 +292,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let options = track::Options {
                 from_ledger,
                 wasm,
-                project_root: loc.project.clone(),
+                project_root: loc.project(),
                 port: Some(port),
             };
             for line in track::track(&db, &rpc, &target, &options)? {
@@ -325,7 +334,7 @@ fn run(cli: Cli) -> Result<(), String> {
             let mut poll_db = Db::open(&path)?;
             // A problem reading the Scaffold config must not stop contracts that are already tracked.
             let auth = if from_scaffold {
-                prepare_from_scaffold(&poll_db, &loc.project, network.as_deref(), None, port)
+                prepare_from_scaffold(&poll_db, &loc.project(), network.as_deref(), None, port)
             } else {
                 None
             };
@@ -578,6 +587,16 @@ fn print_status(db: &Db) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_project_given_by_hand_is_used_as_it_is() {
+        let loc = Location {
+            project: Some(PathBuf::from("somewhere/else")),
+            db: None,
+        };
+        assert_eq!(loc.project(), PathBuf::from("somewhere/else"));
+        assert!(loc.db_path().starts_with("somewhere/else"));
+    }
 
     fn contract(id: &str) -> ContractRow {
         ContractRow {

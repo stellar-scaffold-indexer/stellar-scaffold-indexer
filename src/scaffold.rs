@@ -8,7 +8,7 @@
 //! Scaffold when they are needed, not kept in the database. (A key that is
 //! part of the RPC URL is stored with the URL.)
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
@@ -32,6 +32,17 @@ pub struct Pinned {
     /// The key under `contracts:` in `scaffold.yml`.
     pub name: String,
     pub contract_id: String,
+}
+
+/// The Scaffold project `start` is in: the nearest folder at or above it with a
+/// `scaffold.yml` or an `environments.toml`, which is how Scaffold finds it.
+/// Without one, `start` itself.
+pub fn project_root(start: &Path) -> PathBuf {
+    start
+        .ancestors()
+        .find(|dir| dir.join("scaffold.yml").is_file() || dir.join("environments.toml").is_file())
+        .unwrap_or(start)
+        .to_path_buf()
 }
 
 /// Parses the JSON printed by `stellar-scaffold config show --json`.
@@ -130,6 +141,27 @@ fn failure_message(project: &Path, stderr: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_project_is_the_nearest_folder_with_a_scaffold_config() {
+        let base = std::env::temp_dir().join(format!("ssi-root-{}", std::process::id()));
+        let app = base.join("app");
+        let inner = app.join("contracts").join("evtest");
+        std::fs::create_dir_all(&inner).unwrap();
+        assert_eq!(project_root(&inner), inner, "no config: stay where we are");
+
+        std::fs::write(app.join("scaffold.yml"), "version: 2\n").unwrap();
+        assert_eq!(project_root(&inner), app, "found from a folder inside");
+        assert_eq!(project_root(&app), app);
+
+        std::fs::write(app.join("contracts").join("environments.toml"), "").unwrap();
+        assert_eq!(
+            project_root(&inner),
+            app.join("contracts"),
+            "the nearest wins"
+        );
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 
     /// Captured from `stellar-scaffold config show --network testnet-dev --json`
     /// (Scaffold CLI 0.0.34), with `TOKEN=abc123` set.

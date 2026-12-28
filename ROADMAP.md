@@ -45,6 +45,7 @@ Problems found by reading the code, all described in [`LIMITATIONS`](docs/LIMITA
 - [x] 1.8 Ledgers a node drops while it is answering are recorded as a gap (S, 2026-12-26)
 - [x] 1.9 The first scan of a contract goes back at most 500,000 ledgers and records the rest as not read, so a node with all history is not read from its first ledger (S, 2026-12-26)
 - [x] 1.10 Release 0.2.4 with the three history fixes (S, 2026-12-26)
+- [x] 1.11 A command run from a folder inside the project finds the project, as Scaffold does (S, 2026-12-28)
 
 ## Phase 2: it keeps working when Scaffold and the node move
 
