@@ -1,6 +1,18 @@
-# stellar-scaffold-indexer
+# stellar-scaffold-indexer: your Stellar contracts' events, kept and queryable
 
-A [Scaffold Stellar](https://github.com/stellar-scaffold/cli) extension that keeps your contracts' events in a local SQLite database and serves them to your frontend, with TypeScript types generated from each contract's own event declarations.
+[![Built for Stellar](https://img.shields.io/badge/built%20for-Stellar-000000?logo=stellar&logoColor=white)](https://stellar.org)
+[![Soroban](https://img.shields.io/badge/reads-Soroban%20events-7B61FF)](https://developers.stellar.org/docs/build/guides/events)
+![Rust](https://img.shields.io/badge/written%20in-Rust-b7410e)
+[![CI](https://github.com/stellar-scaffold-indexer/stellar-scaffold-indexer/actions/workflows/ci.yml/badge.svg)](https://github.com/stellar-scaffold-indexer/stellar-scaffold-indexer/actions/workflows/ci.yml)
+[![End-to-end (real RPC)](https://github.com/stellar-scaffold-indexer/stellar-scaffold-indexer/actions/workflows/e2e.yml/badge.svg)](https://github.com/stellar-scaffold-indexer/stellar-scaffold-indexer/actions/workflows/e2e.yml)
+[![Release](https://img.shields.io/github/v/release/stellar-scaffold-indexer/stellar-scaffold-indexer)](https://github.com/stellar-scaffold-indexer/stellar-scaffold-indexer/releases/latest)
+![Status](https://img.shields.io/badge/status-early%2C%20not%20audited-orange)
+[![Licence](https://img.shields.io/badge/licence-Apache--2.0-lightgrey)](LICENSE)
+
+**Documentation:** [Install](#install) · [Use](#use) · [HTTP API](#http-api) · [Architecture](docs/ARCHITECTURE.md) ·
+[Limitations](docs/LIMITATIONS.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+**Built for Stellar.** A [Scaffold Stellar](https://github.com/stellar-scaffold/cli) extension, written in Rust, that keeps your Soroban contracts' events in a local SQLite database and serves them to your frontend, with TypeScript types generated from each contract's own event declarations. Tried on a local network, testnet and futurenet; mainnet is untried. Not audited.
 
 It answers [stellar-scaffold/cli#164](https://github.com/stellar-scaffold/cli/issues/164), "Collaborate with indexing solution to implement as an extension".
 
