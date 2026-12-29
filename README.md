@@ -166,7 +166,7 @@ The default folder `.scaffold-indexer/` writes its own `.gitignore` (it holds th
 | `rescan <name-or-id> --from-ledger N` | Move a contract back to ledger `N`. The next `sync`, or a running `serve`, reads from there; `rescan` itself fetches nothing. One `sync` covers at most about 500,000 ledgers, so repeat it for a longer range. Stored events are kept and duplicates ignored. |
 | `manifest`, `post-deploy` | Called by Scaffold. |
 
-All accept `--project <dir>` and `--db <path>`. Without `--project`, the project is the nearest folder, from where you run the command upwards, that has a `scaffold.yml` or an `environments.toml`, so a command run inside `contracts/` uses the same database as one run at the top.
+All accept `--project <dir>` and `--db <path>`. Without `--project`, the project is the nearest folder, from where you run the command upwards, that has a `scaffold.yml` or an `environments.toml`, so a command run inside `contracts/` uses the same database as one run at the top. This is newer than v0.2.4, which the install command above uses: with that version, run commands from the project's top folder, or pass `--project`.
 
 ## Contracts Scaffold does not deploy
 
