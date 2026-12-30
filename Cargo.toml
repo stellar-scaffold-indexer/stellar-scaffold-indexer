@@ -20,7 +20,7 @@ stellar-xdr = { version = "30", default-features = false, features = ["std", "ba
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rusqlite = { version = "0.41", features = ["bundled"] }
-tiny_http = "0.12"
+tiny_http = "0.12.2"
 ureq = { version = "3", features = ["json"] }
 wasmparser = "0.264"
 clap = { version = "4", features = ["derive"] }
