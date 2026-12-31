@@ -329,20 +329,19 @@ fn events<'a>(db: &Db, get: &dyn Fn(&str) -> Option<&'a str>) -> Res {
         .iter()
         .map(|c| (c.contract_id.clone(), c.name.clone()))
         .collect();
-    let evs = db
+    let mut evs = db
         .events(&EventQuery {
             contract_ids: rows.iter().map(|c| c.contract_id.clone()).collect(),
             name: get("name").map(str::to_string),
             after: get("after").map(str::to_string),
             descending,
-            limit,
+            // One more than asked, to know whether another page follows.
+            limit: limit + 1,
         })
         .map_err(|e| (500, e))?;
-    let next = if evs.len() as u32 == limit {
-        evs.last().map(|e| e.id.clone())
-    } else {
-        None
-    };
+    let more = evs.len() as u32 > limit;
+    evs.truncate(limit as usize);
+    let next = evs.last().filter(|_| more).map(|e| e.id.clone());
     Ok(json!({
         "events": evs.iter().map(|e| event_json(e, names.get(&e.contract_id).map(String::as_str).unwrap_or(""))).collect::<Vec<_>>(),
         "next": next,
@@ -428,6 +427,25 @@ mod tests {
         )
         .unwrap();
         db
+    }
+
+    /// The generated client says `next` is null when there are no more, also
+    /// when the last page is exactly full.
+    #[test]
+    fn a_full_last_page_has_no_next() {
+        let db = db_with_events();
+        for order in ["asc", "desc"] {
+            let (_, v) = handle(
+                &db,
+                &Method::Get,
+                &format!("/events?contract=token&limit=5&order={order}"),
+            );
+            assert_eq!(v["events"].as_array().unwrap().len(), 5);
+            assert_eq!(v["next"], Value::Null, "{order}");
+        }
+        let (_, v) = handle(&db, &Method::Get, "/events?contract=token&limit=4");
+        assert_eq!(v["events"].as_array().unwrap().len(), 4);
+        assert_eq!(v["next"], v["events"][3]["id"]);
     }
 
     #[test]

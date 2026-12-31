@@ -5,6 +5,7 @@
 - A contract named `client` wrote its module over the shared `client.ts`, so no generated file worked. Its module is now `client.contract.ts`.
 - A contract type named `Record`, `Array`, `IndexerOptions` or like the module's events type made the generated TypeScript fail to compile. Such a type is now written with `Type` after its name.
 - An empty map keyed by addresses, numbers or a contract type was stored as `{}` although the generated types say it is a list of pairs, so code such as `.map(...)` on it failed. It is now `[]`, also inside the contract's own types. Events stored before this are left as they were, `rescan` included.
+- When the last page of `/events` was exactly full, `next` was still set although there was nothing more to read. It is now `null`.
 - Security: the local server library, `tiny_http`, is updated to 0.12.2 (RUSTSEC-2026-0729 and -0730).
 - Security: the bundled SQLite is updated (RUSTSEC-2026-0459). This needs Rust 1.89 or newer (was 1.88).
 - A command run from a folder inside the project (such as `contracts/`) took that folder for the project: `status` showed nothing and `track` made a second database there. It now finds the project the way Scaffold does, by the nearest `scaffold.yml` or `environments.toml` above. `--project` still wins. A database an earlier version made inside a subfolder is no longer picked up from there; pass `--db` to read it.
