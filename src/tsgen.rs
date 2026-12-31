@@ -138,10 +138,15 @@ pub fn contract_module(
 ) -> String {
     let mut out = String::from(HEADER);
     out.push_str("import { createIndexerClient, type IndexerOptions } from \"./client\";\n\n");
-    let taken: HashSet<String> = decls
+    let type_name = format!("{}Events", pascal(contract_name));
+    // Names a contract type must not take: the event interfaces, the events
+    // type, and what the module itself refers to.
+    let mut taken: HashSet<String> = decls
         .iter()
         .map(|d| format!("{}Event", ident(&d.name.to_utf8_string_lossy())))
         .collect();
+    taken.extend(["Array", "IndexedEvent", "IndexerOptions", "Record"].map(String::from));
+    taken.insert(type_name.clone());
     let types = Types::reachable_from(decls, spec, &taken);
     out.push_str(&types.declarations());
     let mut entries = Vec::new();
@@ -168,7 +173,6 @@ pub fn contract_module(
         out.push_str("}\n\n");
         entries.push(format!("  {}: {iface};", prop(&name)));
     }
-    let type_name = format!("{}Events", pascal(contract_name));
     out.push_str(&format!(
         "/** Event declarations of the `{}` contract, by name. */\n",
         comment(contract_name)
@@ -275,7 +279,6 @@ impl<'a> Types<'a> {
             .filter(|e| udt_name(e).is_some_and(|n| reached.contains(&n)))
             .collect();
         let mut used: HashSet<String> = taken.clone();
-        used.insert("IndexedEvent".into());
         let mut names = HashMap::new();
         for d in &defs {
             let spec_name = udt_name(d).unwrap_or_default();
@@ -717,6 +720,30 @@ mod tests {
                 d.fields["why"],
                 serde_json::json!({ "error": "Contract(2)", "code": 2 })
             );
+        }
+
+        /// A contract type may be called `Record`, `Array` or like something
+        /// else the module uses. Declared under that name it would hide the
+        /// real one and the file would not compile.
+        #[test]
+        fn a_type_named_like_one_the_module_uses_is_renamed() {
+            let names = ["Record", "Array", "IndexerOptions", "LedgerEvents"];
+            let params = names
+                .iter()
+                .enumerate()
+                .map(|(i, n)| param(&format!("p{i}"), udt(n), false))
+                .collect();
+            let ev = decl("Seen", &["seen"], params, ScSpecEventDataFormat::Map);
+            let spec: Vec<ScSpecEntry> = names
+                .iter()
+                .map(|n| struct_def(n, vec![field("x", ScSpecTypeDef::U32)]))
+                .collect();
+            let m = contract_module("ledger", &[ev], &spec);
+            for n in names {
+                assert!(!m.contains(&format!("export interface {n} {{")), "{m}");
+                assert!(m.contains(&format!("export interface {n}Type {{")), "{m}");
+            }
+            assert!(m.contains("export type LedgerEvents = {"), "{m}");
         }
 
         /// The contract's spec is chosen by whoever deployed it. No name in it
