@@ -46,6 +46,7 @@ Problems found by reading the code, all described in [`LIMITATIONS`](docs/LIMITA
 - [x] 1.9 The first scan of a contract goes back at most 500,000 ledgers and records the rest as not read, so a node with all history is not read from its first ledger (S, 2026-12-26)
 - [x] 1.10 Release 0.2.4 with the three history fixes (S, 2026-12-26)
 - [x] 1.11 A command run from a folder inside the project finds the project, as Scaffold does (S, 2026-12-28)
+- [x] 1.12 A contract named `client` no longer overwrites the shared `client.ts` (S, 2026-12-31)
 
 ## Phase 2: it keeps working when Scaffold and the node move
 
@@ -96,6 +97,7 @@ other chains.
 
 | Date | Change |
 |---|---|
+| 2026-12-31 | Found by deploying a fresh app to testnet: 1.12 added and done |
 | 2026-12-31 | The Scaffold issue was told on 30 December: 6.1 done |
 | 2026-12-26 | Version 0.2.4 released; the README installs that tag: 1.10 done |
 | 2026-12-26 | Version 0.2.4 prepared, with a test from a skipped first scan to the old events arriving: 1.10 added |

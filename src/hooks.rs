@@ -182,9 +182,9 @@ pub fn post_deploy(ctx: &DeployContext, rpc: &dyn Rpc) -> Result<Vec<String>, St
         )?;
         let rel = dir.strip_prefix(root).unwrap_or(&dir);
         out.push(format!(
-            "indexer: wrote {}/{}.ts",
+            "indexer: wrote {}/{}",
             rel.display().to_string().replace('\\', "/"),
-            row.name
+            module_file(&row.name)
         ));
     } else {
         out.push("indexer: no app-lib folder, so no TypeScript client was written (set ts_out_dir to choose where)".to_string());
@@ -192,7 +192,19 @@ pub fn post_deploy(ctx: &DeployContext, rpc: &dyn Rpc) -> Result<Vec<String>, St
     Ok(out)
 }
 
-/// Writes `client.ts` and `<name>.ts`, typed from the contract's spec section.
+/// The file a contract's module is written to. `client.ts` is the shared
+/// client, so a contract of that name (in any case, as Windows and macOS do
+/// not tell them apart) gets a name with a dot, which no contract can have.
+pub fn module_file(name: &str) -> String {
+    if name.eq_ignore_ascii_case("client") {
+        format!("{name}.contract.ts")
+    } else {
+        format!("{name}.ts")
+    }
+}
+
+/// Writes `client.ts` and the contract's module (see [`module_file`]), typed
+/// from the contract's spec section.
 pub fn write_ts(
     dir: &Path,
     name: &str,
@@ -212,7 +224,7 @@ pub fn write_ts(
         tsgen::client_module(&format!("http://127.0.0.1:{port}")),
     )?;
     write(
-        &format!("{name}.ts"),
+        &module_file(name),
         tsgen::contract_module(name, &decls, &entries),
     )
 }
@@ -323,6 +335,26 @@ mod tests {
         let client = std::fs::read_to_string(root.join("app-lib/indexer/client.ts")).unwrap();
         assert!(client.contains("\"http://127.0.0.1:9000\""));
         assert!(root.join("app-lib/indexer/token.ts").is_file());
+    }
+
+    /// Every contract module imports the shared `client.ts`, so a contract
+    /// called `client` must not be written over it.
+    #[test]
+    fn a_contract_named_client_does_not_overwrite_the_shared_client() {
+        for (name, file) in [
+            ("client", "client.contract.ts"),
+            ("Client", "Client.contract.ts"),
+        ] {
+            let dir = tmp(&format!("named-{name}")).join("app-lib/indexer");
+            write_ts(&dir, name, None, 9000).unwrap();
+            let shared = std::fs::read_to_string(dir.join("client.ts")).unwrap();
+            assert!(
+                shared.contains("export function createIndexerClient"),
+                "{shared}"
+            );
+            let module = std::fs::read_to_string(dir.join(file)).unwrap();
+            assert!(module.contains("from \"./client\";"), "{module}");
+        }
     }
 
     #[test]

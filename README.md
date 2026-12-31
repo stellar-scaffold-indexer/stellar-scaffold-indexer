@@ -93,7 +93,7 @@ This extension does that job once, inside the Scaffold build:
 - **Gaps are reported, never silent.** Before every request the indexer checks the oldest ledger the node still holds. If its position is older, the skipped ledger range is stored as a gap, logged as a warning, and returned by `/status` until those ledgers are read (after a `rescan`, against a node that still has them). This also catches providers that answer an out-of-range request with an empty success instead of an error.
 - **Decoded with the contract's own spec.** Events are matched to the contract's `#[contractevent]` declarations using the same rules as `parseEvent` in js-stellar-sdk, and stored with their params by name. Events that match no declaration are kept raw, never dropped.
 - **Follows redeploys.** A fresh deploy replaces the previous deployment of the same contract; a network reset (restarted local quickstart, testnet reset) is detected and the stale contract is no longer polled.
-- **Typed frontend queries.** Each deploy writes `app-lib/indexer/<contract>.ts` with an interface per event and a small client for the local API.
+- **Typed frontend queries.** Each deploy writes `app-lib/indexer/<contract>.ts` with an interface per event and a small client for the local API. (A contract named `client` gets `client.contract.ts`, because `client.ts` is that shared client.)
 
 ## Install
 

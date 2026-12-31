@@ -13,7 +13,7 @@ use std::str::FromStr;
 use stellar_xdr::ScAddress;
 
 use crate::db::{ContractRow, Db};
-use crate::hooks::{Config, DEFAULT_PORT, write_ts};
+use crate::hooks::{Config, DEFAULT_PORT, module_file, write_ts};
 use crate::indexer::short;
 use crate::rpc::{ContractCode, Rpc};
 use crate::scaffold::Resolved;
@@ -175,7 +175,11 @@ pub fn track(
                 options.port.unwrap_or(DEFAULT_PORT),
             )?;
             let rel = dir.strip_prefix(&options.project_root).unwrap_or(&dir);
-            out.push(format!("indexer: wrote {}/{}.ts", display(rel), row.name));
+            out.push(format!(
+                "indexer: wrote {}/{}",
+                display(rel),
+                module_file(&row.name)
+            ));
         }
         None => out.push(
             "indexer: no app-lib folder in this project, so no TypeScript client was written"
