@@ -40,5 +40,5 @@ lists the day-to-day limits; this file adds what has and has not been checked.
 ## Evidence and use
 
 - **No developer has used it or asked for it.** The need is inferred from Scaffold's own tracker and from the Stellar SDK issue about silent loss.
-- Scaffold's issue asking for an indexer extension had no comments when checked on 20 December 2026.
+- Scaffold's issue asking for an indexer extension had one comment when checked on 31 December 2026: this project's own introduction, with no reply.
 - The extension depends on a pre-1.0 Scaffold extension crate (0.0.5).

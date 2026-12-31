@@ -78,7 +78,7 @@ Today `cargo install` compiles for 5 to 12 minutes.
 
 ## Phase 6: coordination
 
-- [ ] 6.1 Tell the Scaffold issue that asks for an indexer extension that this one exists (the owner's decision: it is a public comment on someone else's project)
+- [x] 6.1 Tell the Scaffold issue that asks for an indexer extension that this one exists (the owner's decision: it is a public comment on someone else's project, made 2026-12-30)
 
 ## Waits for a real need
 
@@ -96,6 +96,7 @@ other chains.
 
 | Date | Change |
 |---|---|
+| 2026-12-31 | The Scaffold issue was told on 30 December: 6.1 done |
 | 2026-12-26 | Version 0.2.4 released; the README installs that tag: 1.10 done |
 | 2026-12-26 | Version 0.2.4 prepared, with a test from a skipped first scan to the old events arriving: 1.10 added |
 | 2026-12-26 | The first scan is bounded: 1.9 done |

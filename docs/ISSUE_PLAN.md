@@ -64,7 +64,6 @@ provider findings from 3.1.)
 | 2.1, 2.5 | a decision about pinning, and provider findings |
 | Phase 3 | needs a provider chosen by the owner |
 | 4.3, 4.5 | crates.io needs the owner's yes; the recording is the maintainer's |
-| Phase 6 | the owner's decision |
 
 ## Rules for issues
 
