@@ -85,7 +85,7 @@ Status: **Built** (code, tests, and a run against a real local node), **Partial*
 | ID | Requirement | Status |
 |---|---|---|
 | FR-1 | `manifest` and `post-deploy` hooks for Scaffold | Built; run against a real Scaffold app once, not in CI |
-| FR-2 | Durable polling: events and cursor saved in one transaction | Built (98 unit tests; fake RPC follows `getEvents` window rules) |
+| FR-2 | Durable polling: events and cursor saved in one transaction | Built (unit tests against a fake RPC that follows `getEvents` window rules) |
 | FR-3 | Gaps recorded, logged and returned by `/status`, including providers that answer out-of-range requests with an empty success | Built |
 | FR-4 | Decode events with the contract spec; keep unmatched events raw | Built; three value kinds are stored as `{"unsupported": …}` |
 | FR-5 | Localhost HTTP API with Host and Origin checks | Built |

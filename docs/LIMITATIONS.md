@@ -7,7 +7,7 @@ lists the day-to-day limits; this file adds what has and has not been checked.
 
 | Claim | Evidence | Not shown |
 |---|---|---|
-| No duplicates and no misses across restarts | 98 unit tests against a fake node that follows `getEvents` window and cursor rules, and an end-to-end run against a real local node | a node that behaves differently from the fake in a way nobody has seen |
+| No duplicates and no misses across restarts | unit tests against a fake node that follows `getEvents` window and cursor rules, an end-to-end run against a real local node, and on testnet (2026-12-31) a cut connection and a killed `serve` with nothing lost or doubled | a node that behaves differently from the fake in a way nobody has seen |
 | Gaps are reported when history is gone | tested with the retention edge cases, including providers that answer out of range with an empty success | any real provider's behaviour on mainnet |
 | It works inside Scaffold | run once by hand against a fresh Scaffold app (the hook, the generated file, the dev workflow) | **no CI job runs Scaffold**; a Scaffold release can break the hook unseen |
 | The generated TypeScript compiles | checked with `tsc --strict` by hand against real output | not in CI; the unit tests compare text only |
