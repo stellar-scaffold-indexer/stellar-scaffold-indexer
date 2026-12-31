@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use stellar_xdr::{ReadXdr, ScVal};
 
 use crate::db::{ContractRow, Db, StoredEvent};
-use crate::decode::decode;
+use crate::decode::{decode, fit_maps};
 use crate::rpc::{Health, Position, RawEvent, Rpc, RpcError, cursor_ledger};
 use crate::scval::to_json;
 use crate::spec;
@@ -87,7 +87,8 @@ pub fn poll_contract(
         report.reset = true;
         return Ok(report);
     }
-    let decls = spec::events_from_section(c.spec.as_deref());
+    let entries = spec::entries_from_section(c.spec.as_deref());
+    let decls = spec::events(&entries);
 
     for _ in 0..MAX_REQUESTS_PER_POLL {
         let (pos, pos_ledger) = match (&c.cursor, c.start_ledger) {
@@ -161,7 +162,7 @@ pub fn poll_contract(
         let stored: Vec<StoredEvent> = page
             .events
             .iter()
-            .map(|ev| to_stored(&c.contract_id, ev, &decls))
+            .map(|ev| to_stored(&c.contract_id, ev, &decls, &entries))
             .collect();
         let full = page.events.len() as u32 >= limit;
         let window_end = if full {
@@ -235,6 +236,7 @@ pub fn to_stored(
     contract_id: &str,
     ev: &RawEvent,
     decls: &[stellar_xdr::ScSpecEventV0],
+    spec: &[stellar_xdr::ScSpecEntry],
 ) -> StoredEvent {
     let topics: Vec<Option<ScVal>> = ev
         .topic
@@ -261,6 +263,7 @@ pub fn to_stored(
         (Some(t), Some(d)) => decode(decls, &t, d),
         _ => None,
     };
+    let decoded = decoded.map(|d| fit_maps(d, decls, spec));
     StoredEvent {
         contract_id: contract_id.to_string(),
         id: ev.id.clone(),
@@ -802,7 +805,11 @@ pub(crate) mod tests {
         let page = node
             .get_events(CID, &Position::StartLedger(100), 2)
             .unwrap();
-        let stored: Vec<_> = page.events.iter().map(|e| to_stored(CID, e, &[])).collect();
+        let stored: Vec<_> = page
+            .events
+            .iter()
+            .map(|e| to_stored(CID, e, &[], &[]))
+            .collect();
         db.save_page(CID, &stored, Some(100), Some(&page.cursor), Some(199), None)
             .unwrap();
         // Retention moves past ledger 200 before we poll again.
@@ -841,11 +848,118 @@ pub(crate) mod tests {
         assert_eq!(r.inserted, 1);
     }
 
+    /// An empty map looks the same whatever its keys are. Keyed by anything
+    /// but text it is a list of pairs in the generated types, so it must be
+    /// stored as one, wherever in the event it sits.
+    #[test]
+    fn an_empty_map_keyed_by_addresses_is_stored_as_an_empty_list() {
+        use crate::decode::tests::{decl, param};
+        use stellar_xdr::{
+            ScMap, ScMapEntry, ScSpecEventDataFormat, ScSpecTypeDef as T, ScSpecTypeMap,
+            ScSpecTypeOption, ScSpecTypeUdt, ScSpecTypeVec, ScSpecUdtStructFieldV0,
+            ScSpecUdtStructV0, ScSpecUdtUnionCaseTupleV0, ScSpecUdtUnionCaseV0, ScSpecUdtUnionV0,
+            ScVec,
+        };
+        let by = |key: T| {
+            T::Map(Box::new(ScSpecTypeMap {
+                key_type: Box::new(key),
+                value_type: Box::new(T::U32),
+            }))
+        };
+        let udt = |name: &str| {
+            T::Udt(ScSpecTypeUdt {
+                name: name.try_into().unwrap(),
+            })
+        };
+        let list = |of: T| {
+            T::Vec(Box::new(ScSpecTypeVec {
+                element_type: Box::new(of),
+            }))
+        };
+        let spec = [
+            ScSpecEntry::UdtStructV0(ScSpecUdtStructV0 {
+                doc: "".try_into().unwrap(),
+                lib: "".try_into().unwrap(),
+                name: "Book".try_into().unwrap(),
+                fields: vec![ScSpecUdtStructFieldV0 {
+                    doc: "".try_into().unwrap(),
+                    name: "holders".try_into().unwrap(),
+                    type_: by(T::Address),
+                }]
+                .try_into()
+                .unwrap(),
+            }),
+            ScSpecEntry::UdtUnionV0(ScSpecUdtUnionV0 {
+                doc: "".try_into().unwrap(),
+                lib: "".try_into().unwrap(),
+                name: "Pick".try_into().unwrap(),
+                cases: vec![ScSpecUdtUnionCaseV0::TupleV0(ScSpecUdtUnionCaseTupleV0 {
+                    doc: "".try_into().unwrap(),
+                    name: "Held".try_into().unwrap(),
+                    type_: vec![by(T::Address)].try_into().unwrap(),
+                })]
+                .try_into()
+                .unwrap(),
+            }),
+        ];
+        let ev = decl(
+            "Snapshot",
+            &["snapshot"],
+            vec![
+                param("balances", by(T::Address), false),
+                param("tags", by(T::Symbol), false),
+                param("book", udt("Book"), false),
+                param("pick", udt("Pick"), false),
+                param(
+                    "later",
+                    T::Option(Box::new(ScSpecTypeOption {
+                        value_type: Box::new(list(by(T::U32))),
+                    })),
+                    false,
+                ),
+            ],
+            ScSpecEventDataFormat::Map,
+        );
+        let map = |entries: Vec<(&str, ScVal)>| {
+            let entries: Vec<ScMapEntry> = entries
+                .into_iter()
+                .map(|(k, val)| ScMapEntry { key: sym(k), val })
+                .collect();
+            ScVal::Map(Some(ScMap(entries.try_into().unwrap())))
+        };
+        let seq = |items: Vec<ScVal>| ScVal::Vec(Some(ScVec(items.try_into().unwrap())));
+        let empty = || map(vec![]);
+        // Keys in the order the network keeps them.
+        let data = map(vec![
+            ("balances", empty()),
+            ("book", map(vec![("holders", empty())])),
+            ("later", seq(vec![empty()])),
+            ("pick", seq(vec![sym("Held"), empty()])),
+            ("tags", empty()),
+        ]);
+        let mut raw = transfer_event(100, 1, 1);
+        raw.topic = vec![sym("snapshot").to_xdr_base64(Limits::none()).unwrap()];
+        raw.value = data.to_xdr_base64(Limits::none()).unwrap();
+
+        let stored = to_stored(CID, &raw, &[ev], &spec);
+
+        assert_eq!(
+            stored.fields.expect("decodes"),
+            serde_json::json!({
+                "balances": [],
+                "book": { "holders": [] },
+                "later": [[]],
+                "pick": ["Held", []],
+                "tags": {},
+            })
+        );
+    }
+
     #[test]
     fn undecodable_events_are_kept_raw() {
         let mut ev = transfer_event(300, 1, 2);
         ev.topic = vec![sym("other").to_xdr_base64(Limits::none()).unwrap()];
-        let s = to_stored(CID, &ev, &[transfer_decl()]);
+        let s = to_stored(CID, &ev, &[transfer_decl()], &[]);
         assert_eq!(s.name, None);
         assert_eq!(s.topics, json!(["other"]));
         assert_eq!(s.data, json!("2"));

@@ -18,11 +18,12 @@
 
 use serde_json::{Map, Value};
 use stellar_xdr::{
-    ScSpecEventDataFormat, ScSpecEventParamLocationV0, ScSpecEventParamV0, ScSpecEventV0,
-    ScSpecTypeDef, ScVal,
+    ScSpecEntry, ScSpecEventDataFormat, ScSpecEventParamLocationV0, ScSpecEventParamV0,
+    ScSpecEventV0, ScSpecTypeDef, ScSpecUdtUnionCaseV0, ScVal,
 };
 
 use crate::scval::typed_json;
+use crate::tsgen::udt_name;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Decoded {
@@ -117,6 +118,110 @@ pub fn decode(decls: &[ScSpecEventV0], topics: &[ScVal], data: &ScVal) -> Option
     loose
         .into_iter()
         .find_map(|(decl, tp, pairs)| build(decl, &tp, topics, &pairs))
+}
+
+/// Stores every map keyed by something other than a symbol or string as a
+/// list of `[key, value]` pairs, which is what the generated types say it is.
+/// The value alone cannot tell: an empty map has no keys to look at, so the
+/// declared types are followed, into the contract's own types too.
+pub fn fit_maps(mut d: Decoded, decls: &[ScSpecEventV0], spec: &[ScSpecEntry]) -> Decoded {
+    if let Some(decl) = decls
+        .iter()
+        .find(|e| e.name.to_utf8_string_lossy() == d.name)
+    {
+        for p in decl.params.iter() {
+            if let Some(v) = d.fields.get_mut(&p.name.to_utf8_string_lossy()) {
+                fit(v, &p.type_, spec);
+            }
+        }
+    }
+    d
+}
+
+fn fit(v: &mut Value, ty: &ScSpecTypeDef, spec: &[ScSpecEntry]) {
+    use ScSpecTypeDef as T;
+    match ty {
+        T::Option(o) => fit(v, &o.value_type, spec),
+        T::Vec(t) => {
+            if let Value::Array(items) = v {
+                items.iter_mut().for_each(|i| fit(i, &t.element_type, spec));
+            }
+        }
+        T::Tuple(t) => {
+            if let Value::Array(items) = v {
+                for (i, ty) in items.iter_mut().zip(t.value_types.iter()) {
+                    fit(i, ty, spec);
+                }
+            }
+        }
+        T::Map(t) if matches!(*t.key_type, T::Symbol | T::String) => {
+            if let Value::Object(entries) = v {
+                for value in entries.values_mut() {
+                    fit(value, &t.value_type, spec);
+                }
+            }
+        }
+        T::Map(t) => {
+            if let Value::Object(entries) = v {
+                *v = entries
+                    .iter()
+                    .map(|(k, value)| Value::Array(vec![k.clone().into(), value.clone()]))
+                    .collect();
+            }
+            if let Value::Array(pairs) = v {
+                for pair in pairs {
+                    if let Value::Array(kv) = pair
+                        && let [key, value] = kv.as_mut_slice()
+                    {
+                        fit(key, &t.key_type, spec);
+                        fit(value, &t.value_type, spec);
+                    }
+                }
+            }
+        }
+        T::Udt(u) => fit_udt(v, &u.name.to_utf8_string_lossy(), spec),
+        _ => {}
+    }
+}
+
+/// A struct is an object (an array for a tuple struct) and a union is
+/// `[caseName, ...values]`.
+fn fit_udt(v: &mut Value, name: &str, spec: &[ScSpecEntry]) {
+    match spec.iter().find(|e| udt_name(e).as_deref() == Some(name)) {
+        Some(ScSpecEntry::UdtStructV0(s)) => match v {
+            Value::Object(values) => {
+                for f in s.fields.iter() {
+                    if let Some(v) = values.get_mut(&f.name.to_utf8_string_lossy()) {
+                        fit(v, &f.type_, spec);
+                    }
+                }
+            }
+            Value::Array(values) => {
+                for (v, f) in values.iter_mut().zip(s.fields.iter()) {
+                    fit(v, &f.type_, spec);
+                }
+            }
+            _ => {}
+        },
+        Some(ScSpecEntry::UdtUnionV0(u)) => {
+            let Value::Array(values) = v else { return };
+            let Some((case, rest)) = values.split_first_mut() else {
+                return;
+            };
+            let types = u.cases.iter().find_map(|c| match c {
+                ScSpecUdtUnionCaseV0::TupleV0(t)
+                    if case.as_str() == Some(t.name.to_utf8_string_lossy().as_str()) =>
+                {
+                    Some(&t.type_)
+                }
+                _ => None,
+            });
+            for (v, ty) in rest.iter_mut().zip(types.iter().flat_map(|t| t.iter())) {
+                fit(v, ty, spec);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn may_be_absent(t: &ScSpecTypeDef) -> bool {

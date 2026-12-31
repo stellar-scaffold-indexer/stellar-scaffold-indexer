@@ -205,7 +205,7 @@ struct Types<'a> {
     defs: Vec<&'a ScSpecEntry>,
 }
 
-fn udt_name(e: &ScSpecEntry) -> Option<String> {
+pub fn udt_name(e: &ScSpecEntry) -> Option<String> {
     Some(match e {
         ScSpecEntry::UdtStructV0(s) => s.name.to_utf8_string_lossy(),
         ScSpecEntry::UdtUnionV0(u) => u.name.to_utf8_string_lossy(),

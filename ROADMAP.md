@@ -48,6 +48,7 @@ Problems found by reading the code, all described in [`LIMITATIONS`](docs/LIMITA
 - [x] 1.11 A command run from a folder inside the project finds the project, as Scaffold does (S, 2026-12-28)
 - [x] 1.12 A contract named `client` no longer overwrites the shared `client.ts` (S, 2026-12-31)
 - [x] 1.13 A contract type named like one TypeScript or the module uses (`Record`, `Array`) no longer breaks the generated file (S, 2026-12-31)
+- [x] 1.14 An empty map that is not keyed by text is stored as an empty list, as the generated types say (S, 2026-12-31)
 
 ## Phase 2: it keeps working when Scaffold and the node move
 
@@ -100,6 +101,7 @@ other chains.
 |---|---|
 | 2026-12-31 | Found by deploying a fresh app to testnet: 1.12 added and done |
 | 2026-12-31 | Also from that deploy: 1.13 added and done |
+| 2026-12-31 | And 1.14 added and done |
 | 2026-12-31 | The Scaffold issue was told on 30 December: 6.1 done |
 | 2026-12-26 | Version 0.2.4 released; the README installs that tag: 1.10 done |
 | 2026-12-26 | Version 0.2.4 prepared, with a test from a skipped first scan to the old events arriving: 1.10 added |
