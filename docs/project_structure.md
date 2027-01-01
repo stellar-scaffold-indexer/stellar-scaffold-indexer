@@ -37,6 +37,7 @@ stellar-scaffold-indexer/
     ARCHITECTURE_ESSENTIALS.md    the decisions an agent must not break (one page)
     project_structure.md          this file
     LIMITATIONS.md                what has and has not been checked, and what it cannot do
+    demo.svg                      the README's replay of a real testnet run
     THREAT_MODEL.md               what is protected, who attacks, what is left
     ISSUE_PLAN.md                 the phase-by-phase plan for contributor issues (none created)
 

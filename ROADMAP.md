@@ -73,6 +73,7 @@ Today `cargo install` compiles for 5 to 12 minutes.
 - [ ] 4.3 Publish the crate to crates.io (S, needs the owner's yes)
 - [ ] 4.4 A guide that starts from a fresh `stellar scaffold init`, adds an event to the example contract, and reads it from the frontend (S)
 - [ ] 4.5 A short recording of that workflow (S, made by the maintainer)
+- [x] 4.6 The README opens with why it matters and a replay of a real testnet run: an event saved while the indexer runs, and one sent while it is off (S, 2027-01-01)
 
 ## Phase 5: proof anyone can repeat
 
@@ -103,6 +104,7 @@ other chains.
 | 2026-12-31 | Found by deploying a fresh app to testnet: 1.12 added and done |
 | 2026-12-31 | Also from that deploy: 1.13 added and done |
 | 2026-12-31 | And 1.14 added and done |
+| 2027-01-01 | The README shows the problem and a real run first: 4.6 added and done |
 | 2026-12-31 | Calling the generated client against `serve`: 1.15 added and done |
 | 2026-12-31 | The Scaffold issue was told on 30 December: 6.1 done |
 | 2026-12-26 | Version 0.2.4 released; the README installs that tag: 1.10 done |

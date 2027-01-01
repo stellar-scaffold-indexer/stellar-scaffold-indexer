@@ -11,12 +11,20 @@
 ![Status](https://img.shields.io/badge/status-early%2C%20not%20audited-orange)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-lightgrey)](LICENSE)
 
-**Documentation:** [See it work](#see-it-work) · [Install](#install) · [Use](#use) · [HTTP API](#http-api) · [Architecture](docs/ARCHITECTURE.md) ·
+**Documentation:** [Why it matters](#why-it-matters) · [See it work](#see-it-work) · [Install](#install) · [Use](#use) · [HTTP API](#http-api) · [Architecture](docs/ARCHITECTURE.md) ·
 [Limitations](docs/LIMITATIONS.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
 **Built for Stellar.** A [Scaffold Stellar](https://github.com/stellar-scaffold/cli) extension, written in Rust, that keeps your Soroban contracts' events in a local SQLite database and serves them to your frontend, with TypeScript types generated from each contract's own event declarations. Tried on a local network, testnet and futurenet; mainnet is untried. Not audited.
 
 It answers [stellar-scaffold/cli#164](https://github.com/stellar-scaffold/cli/issues/164), "Collaborate with indexing solution to implement as an extension".
+
+## Why it matters
+
+**By default, a Stellar RPC server keeps only about 7 days of your contract's events. After that, your app can't ask it for them.** An app that wants to show last month's activity has to have saved it. This extension does the saving: it runs beside your Scaffold project, keeps each event in a database on your machine, and hands it to your frontend. Run it at least once inside that window and it carries on where it stopped. If it was off for longer, it tells you which ledgers it could not read.
+
+<p align="center"><img src="docs/demo.svg" alt="A contract is called and the indexer saves the event. The indexer is stopped, the contract is called again, and after a restart both events are there." width="860"></p>
+
+A replay of a real run on testnet, 1 January 2027, with output shortened. [The first call](https://stellar.expert/explorer/testnet/tx/fd8d5c344e272bd93e0282072a99f80e41b5857cda6e8056a951688f103f8bd2) was made while the indexer was running, [the second](https://stellar.expert/explorer/testnet/tx/8004593f8c9a808a3ae8861001158351feca64f3a1f4b283cef3ed431daae095) while it was off.
 
 ## See it work
 
@@ -82,9 +90,9 @@ export function evtestEvents(options?: IndexerOptions) {
 
 In a Scaffold project you don't run `track` yourself: the deploy hook does it. Testnet is reset from time to time, and the links above stop working when that happens.
 
-## Why
+## How it handles that
 
-Stellar RPC only keeps recent history (about 7 days on the public networks), and `getEvents` has no push channel. So every dapp that shows event history either polls from the browser (seeing only what happens while the tab is open) or writes its own poll loop with cursor bookkeeping. That loop has a silent failure mode, described in [js-stellar-sdk#1618](https://github.com/stellar/js-stellar-sdk/issues/1618): resume after downtime with a position older than the node's retention window, and events are missed with no signal.
+RPC's `getEvents` has no push channel. So without something like this, every dapp that shows event history either polls from the browser (seeing only what happens while the tab is open) or writes its own poll loop with cursor bookkeeping. That loop has a silent failure mode, described in [js-stellar-sdk#1618](https://github.com/stellar/js-stellar-sdk/issues/1618): resume after downtime with a position older than the node's retention window, and events are missed with no signal.
 
 This extension does that job once, inside the Scaffold build:
 
