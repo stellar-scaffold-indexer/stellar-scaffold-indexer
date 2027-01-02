@@ -1,6 +1,6 @@
 # Limitations
 
-What the indexer does not do, and what it does not prove. Written 20 December 2026. The README
+What the indexer does not do, and what it does not prove. Written 20 December 2026, last checked 2 January 2027. The README
 lists the day-to-day limits; this file adds what has and has not been checked.
 
 ## What has and has not been checked
@@ -9,7 +9,7 @@ lists the day-to-day limits; this file adds what has and has not been checked.
 |---|---|---|
 | No duplicates and no misses across restarts | unit tests against a fake node that follows `getEvents` window and cursor rules, an end-to-end run against a real local node, and on testnet (2026-12-31) a cut connection and a killed `serve` with nothing lost or doubled | a node that behaves differently from the fake in a way nobody has seen |
 | Gaps are reported when history is gone | tested with the retention edge cases, including providers that answer out of range with an empty success | any real provider's behaviour on mainnet |
-| It works inside Scaffold | run once by hand against a fresh Scaffold app (the hook, the generated file, the dev workflow) | **no CI job runs Scaffold**; a Scaffold release can break the hook unseen |
+| It works inside Scaffold | tried by hand with Scaffold CLI 0.0.35: the hook, the generated file, the dev workflow, a workspace in `contracts/` and a project with pinned contracts only | **no CI job runs Scaffold**; a Scaffold release can break the hook unseen |
 | The generated TypeScript compiles | checked with `tsc --strict` by hand against real output | not in CI; the unit tests compare text only |
 | Keys and URLs stay out of output | redaction tests, a test that a redirect does not carry headers | every possible future print statement |
 | It is secure | a review of v0.2.1 whose findings were fixed in v0.2.2, each with a failing test first | **no independent audit** |
@@ -40,5 +40,5 @@ lists the day-to-day limits; this file adds what has and has not been checked.
 ## Evidence and use
 
 - **No developer has used it or asked for it.** The need is inferred from Scaffold's own tracker and from the Stellar SDK issue about silent loss.
-- Scaffold's issue asking for an indexer extension had one comment when checked on 31 December 2026: this project's own introduction, with no reply.
+- Scaffold's issue asking for an indexer extension had one comment when checked on 2 January 2027: this project's own introduction, with no reply.
 - The extension depends on a pre-1.0 Scaffold extension crate (0.0.5).
