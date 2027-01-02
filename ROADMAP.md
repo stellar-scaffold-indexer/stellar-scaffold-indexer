@@ -11,11 +11,13 @@ The rest of the documentation: [`PRD`](docs/PRD.md), [`ARCHITECTURE`](docs/ARCHI
 [`ESSENTIALS`](docs/ARCHITECTURE_ESSENTIALS.md), [`structure`](docs/project_structure.md),
 [`LIMITATIONS`](docs/LIMITATIONS.md), [`THREAT_MODEL`](docs/THREAT_MODEL.md).
 
-## Where it stands (26 December 2026)
+## Where it stands (2 January 2027)
 
-Built and tested: the Scaffold hook, durable polling with gap reporting, the decoder, the HTTP API,
-the TypeScript generator, `track`, retries, schema migrations, an end-to-end run against a local
-node. Version 0.2.4 is released. Never run on mainnet. No outside user yet.
+Built and tested: the Scaffold hook, durable polling with gap reporting, the decoder, the HTTP API, the TypeScript
+generator, `track`, retries, schema migrations, and two end-to-end runs against a local node, one of which kills the
+indexer and cuts it off from the node. Version 0.2.4 is released. The fixes made since, two dependency security
+updates among them, are not in a release yet: see the [changelog](CHANGELOG.md). Never run on mainnet. No outside
+user yet. No CI job runs Scaffold itself.
 
 ## Phase 0: the project is easy to enter
 
