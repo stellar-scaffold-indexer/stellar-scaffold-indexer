@@ -93,7 +93,7 @@ Status: **Built** (code, tests, and a run against a real local node), **Partial*
 | FR-7 | `track`, `rescan`, `track --from-scaffold`, `--from-scaffold` for RPC headers | Built |
 | FR-8 | Retries with backoff and a visible health state (`lastError`, `lagLedgers`) | Built |
 | FR-9 | Database versioning and migration | Built (schema 3) |
-| FR-10 | End-to-end run against a real stellar-rpc in CI (weekly and on code changes) | Built (`scripts/e2e-local.sh`, local quickstart) |
+| FR-10 | End-to-end run against a real stellar-rpc in CI (weekly and on code changes) | Built (`scripts/e2e-local.sh`, local quickstart; `scripts/e2e-scaffold.sh` runs it through `stellar-scaffold build`) |
 | FR-11 | Limits on slow or oversized local requests | **Not built** (documented known gap) |
 | FR-12 | Pruning an old database | **Not built** |
 | FR-13 | Run against Scaffold in CI | **Not built** |

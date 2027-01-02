@@ -34,6 +34,8 @@ python3 -m unittest discover -s scripts
 
 # against a real local Stellar network (needs docker and the stellar CLI; slow)
 INDEXER=target/debug/stellar-scaffold-indexer bash scripts/e2e-local.sh
+# the same, with Scaffold building and deploying (also needs stellar-scaffold and wasm32v1-none)
+INDEXER=target/debug/stellar-scaffold-indexer bash scripts/e2e-scaffold.sh
 ```
 
 On the author's Windows machine run cargo in WSL with a separate `CARGO_TARGET_DIR` and a low job

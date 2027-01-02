@@ -41,8 +41,7 @@ as a discussion first.)
 6. **A contract upgrade that changes an event** (M). Test what is stored, served and typed.
 7. **Record the versions the end-to-end run covers, and print them in the log** (S). *Good first issue.*
 
-(2.1, a real Scaffold build in CI, is large and needs a decision about pinning first; 2.5 needs the
-provider findings from 3.1.)
+(2.5 needs the provider findings from 3.1.)
 
 ## Phase 4: easy to install (3)
 
@@ -61,7 +60,7 @@ provider findings from 3.1.)
 | Item | Why it waits |
 |---|---|
 | 1.5, 1.6 | a decision first; a release needs the owner's yes |
-| 2.1, 2.5 | a decision about pinning, and provider findings |
+| 2.5 | provider findings |
 | Phase 3 | needs a provider chosen by the owner |
 | 4.3, 4.5 | crates.io needs the owner's yes; the recording is the maintainer's |
 

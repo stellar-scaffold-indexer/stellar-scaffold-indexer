@@ -1,0 +1,26 @@
+# The project e2e-scaffold.sh builds: one contract that Scaffold deploys and one pinned by id, which are the two
+# ways the indexer learns of a contract. The script fills in the port and XLM_CONTRACT_ID in a copy.
+version: 2
+networks:
+  local:
+    rpc-url: http://localhost:8000/rpc
+    network-passphrase: Standalone Network ; February 2017
+    allow-deploy: true
+    allow-http: true
+    start-container: false
+    accounts: [alice]
+contracts:
+  evtest:
+    type: workspace
+    source: evtest
+    client: false
+    networks:
+      local:
+  xlm:
+    type: contract
+    source: XLM_CONTRACT_ID
+    client: false
+    networks:
+      local:
+extensions:
+  indexer:

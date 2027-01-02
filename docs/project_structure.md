@@ -29,7 +29,9 @@ stellar-scaffold-indexer/
   scripts/
     e2e-local.sh                  starts a local Stellar network (docker), makes real events, runs track, sync, serve
     e2e-recovery.sh               on such a network: kills the indexer and cuts it off from the node, then counts
-    local-network.sh              the local network the two scripts above share
+    e2e-scaffold.sh               on such a network: Scaffold builds and deploys a contract, which runs the hook
+    scaffold-app/                 the Scaffold project it builds: one contract to deploy and one pinned by id
+    local-network.sh              the local network the three scripts above share
     relay.py                      the connection to the node that the recovery run cuts
     expect_events.py              checks that each transfer is served once, page by page
     check_roadmap.py              fails CI when a change neither updates ROADMAP.md nor says why not

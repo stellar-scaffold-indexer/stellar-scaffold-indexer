@@ -22,7 +22,7 @@ database, either it never happened or `/status` says the range was not read.
 | Scaffold protocol | `stellar-scaffold-ext-types` 0.0.5 | the types Scaffold sends to extensions |
 | Command line | `clap` 4 | |
 | Numbers | `num-bigint` | integers wider than 64 bits |
-| CI | GitHub Actions: tests on three systems, fmt and clippy, minimum Rust build, an end-to-end run against a real local node | |
+| CI | GitHub Actions: tests on three systems, fmt and clippy, minimum Rust build, end-to-end runs against a real local node, one through a Scaffold build | |
 
 ## 3. System overview
 
@@ -108,7 +108,7 @@ There is no authentication on the API: it relies on being bound to localhost. Se
 
 - **Database size.** No pruning, and every event is stored three ways.
 - **A slow or oversized local request** can hold the single-threaded server.
-- **A change in Scaffold's extension protocol** (the crate is 0.0.5); no CI job runs Scaffold.
+- **A change in Scaffold's extension protocol** (the crate is 0.0.5); CI runs one pinned Scaffold version.
 - **Public provider limits** with many contracts: one request per contract per interval.
 - **The window logic** depends on stellar-rpc's `getEvents` rules (10,000 ledgers, cursor semantics). The fake in the tests encodes them; a change in the real node is only caught by the weekly end-to-end run.
 - **Mainnet.** Never run.

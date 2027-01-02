@@ -48,6 +48,9 @@ Changes to the generated TypeScript should be checked with `tsc --strict` agains
 `scripts/e2e-recovery.sh` needs the same and `python3`. It kills the indexer while transfers are made, then cuts it off
 from the node while more are made, and fails unless each transfer is stored once and only once.
 
+`scripts/e2e-scaffold.sh` needs the same, `stellar-scaffold` on your `PATH` and Rust's `wasm32v1-none` target. Scaffold
+builds and deploys the project in `scripts/scaffold-app/`, which runs the deploy hook, and the test reads the events back.
+
 If you change behaviour that talks to a real node or to the Scaffold CLI, please also say in the pull request what you ran it against (testnet, local quickstart, which Scaffold version). If you could not run it, say that instead.
 
 ## Pull requests

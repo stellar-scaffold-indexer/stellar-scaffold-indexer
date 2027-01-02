@@ -14,10 +14,10 @@ The rest of the documentation: [`PRD`](docs/PRD.md), [`ARCHITECTURE`](docs/ARCHI
 ## Where it stands (2 January 2027)
 
 Built and tested: the Scaffold hook, durable polling with gap reporting, the decoder, the HTTP API, the TypeScript
-generator, `track`, retries, schema migrations, and two end-to-end runs against a local node, one of which kills the
-indexer and cuts it off from the node. Version 0.2.4 is released. The fixes made since, two dependency security
-updates among them, are not in a release yet: see the [changelog](CHANGELOG.md). Never run on mainnet. No outside
-user yet. No CI job runs Scaffold itself.
+generator, `track`, retries, schema migrations, and three end-to-end runs against a local node: one indexes real
+events, one kills the indexer and cuts it off from the node, and one has Scaffold build and deploy a contract so that
+the deploy hook runs. Version 0.2.4 is released. The fixes made since, two dependency security updates among them, are
+not in a release yet: see the [changelog](CHANGELOG.md). Never run on mainnet. No outside user yet.
 
 ## Phase 0: the project is easy to enter
 
@@ -55,7 +55,7 @@ Problems found by reading the code, all described in [`LIMITATIONS`](docs/LIMITA
 
 ## Phase 2: it keeps working when Scaffold and the node move
 
-- [ ] 2.1 Run a real Scaffold build in the end-to-end workflow, pinned to a Scaffold version, so a change in the extension protocol is seen (L)
+- [x] 2.1 Run a real Scaffold build in the end-to-end workflow, pinned to a Scaffold version, so a change in the extension protocol is seen (L, 2027-01-02: Scaffold CLI 0.0.35; a newer release is seen when the pin is moved)
 - [ ] 2.2 Check the generated TypeScript with `tsc --strict` in CI (M)
 - [ ] 2.3 A test for a contract upgrade that changes an event declaration: what is stored, what is served, what the types say (M)
 - [ ] 2.4 Keep the end-to-end run's node image and CLI versions current and say which ones it covers (S)

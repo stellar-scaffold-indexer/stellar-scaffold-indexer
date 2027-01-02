@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["evtest"]
+
+[profile.release]
+opt-level = "z"
+overflow-checks = true
+panic = "abort"
+lto = true
+codegen-units = 1
