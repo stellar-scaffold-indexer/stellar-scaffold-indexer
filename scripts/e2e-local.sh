@@ -3,84 +3,25 @@
 # (the stellar/quickstart image), make some real contract events, then track,
 # sync and serve them with this indexer and check what comes back.
 #
-# Needs: docker, the `stellar` CLI, curl, and a built indexer.
-#   INDEXER   path to the indexer binary (default: target/debug/stellar-scaffold-indexer)
-#   PORT      port for the local network (default: 8000)
-#   API_PORT  port for the indexer's HTTP API (default: 8799)
-#   NO_START  set to 1 to use a network that is already running on PORT (and leave it running)
-#
-# The native asset's contract needs no Wasm build and emits real `transfer`
-# events, so this exercises the real node without compiling a contract.
+# Needs: curl, a built indexer, and what local-network.sh says, which also lists the settings.
 set -euo pipefail
 
-INDEXER="${INDEXER:-target/debug/stellar-scaffold-indexer}"
-PORT="${PORT:-8000}"
-API_PORT="${API_PORT:-8799}"
-NAME="ssi-e2e-$$"
-WORK="$(mktemp -d)"
-RPC="http://localhost:$PORT/rpc"
-PASSPHRASE="Standalone Network ; February 2017"
+source "$(dirname "$0")/local-network.sh"
 SERVE_PID=""
 
 cleanup() {
   [ -n "$SERVE_PID" ] && kill "$SERVE_PID" 2>/dev/null || true
-  [ -n "${NO_START:-}" ] || docker rm -f "$NAME" >/dev/null 2>&1 || true
-  rm -rf "$WORK"
+  remove_network
 }
 trap cleanup EXIT
 
-fail() { echo "FAIL: $*" >&2; exit 1; }
-stellar_cli() { stellar --config-dir "$WORK/cfg" "$@"; }
+find_indexer
+start_network
+make_accounts_and_contract
 
-[ -x "$INDEXER" ] || fail "indexer binary not found at $INDEXER (build it first, or set INDEXER)"
-INDEXER="$(cd "$(dirname "$INDEXER")" && pwd)/$(basename "$INDEXER")"
-
-if [ -z "${NO_START:-}" ]; then
-  echo "== starting a local Stellar network"
-  docker run -d --rm --name "$NAME" -p "$PORT:8000" stellar/quickstart --local >/dev/null
-fi
-
-echo "== waiting for the RPC to be healthy (a first start can take several minutes)"
-ok=""
-for _ in $(seq 1 300); do
-  if curl -s -X POST -H 'content-type: application/json' \
-    -d '{"jsonrpc":"2.0","id":1,"method":"getHealth"}' "$RPC" | grep -q '"healthy"'; then
-    ok=1
-    break
-  fi
-  sleep 3
-done
-[ -n "$ok" ] || fail "the RPC did not become healthy"
-
-stellar_cli network add local --rpc-url "$RPC" --network-passphrase "$PASSPHRASE" >/dev/null
-for who in alice bob; do
-  stellar_cli keys generate "$who" --network local >/dev/null
-done
-ALICE="$(stellar_cli keys address alice)"
-BOB="$(stellar_cli keys address bob)"
-
-echo "== funding the accounts (friendbot may need a moment)"
-for addr in "$ALICE" "$BOB"; do
-  ok=""
-  for _ in $(seq 1 100); do
-    reply="$(curl -s -w ' HTTP %{http_code}' "http://localhost:$PORT/friendbot?addr=$addr")"
-    # 200 is funded now; "already funded" means an earlier try worked.
-    if echo "$reply" | grep -q 'HTTP 200\|already funded'; then
-      ok=1
-      break
-    fi
-    sleep 3
-  done
-  [ -n "$ok" ] || fail "could not fund $addr"
-done
-
-echo "== deploying the native asset's contract and moving some XLM"
-stellar_cli contract asset deploy --asset native --source alice --network local >/dev/null 2>&1 || true
-CID="$(stellar_cli contract id asset --asset native --network local)"
-echo "contract: $CID"
+echo "== moving some XLM"
 for _ in 1 2 3; do
-  stellar_cli contract invoke --id "$CID" --source alice --network local -- \
-    transfer --from alice --to "$BOB" --amount 10000000 >/dev/null
+  transfer 10000000
 done
 
 echo "== indexing it"

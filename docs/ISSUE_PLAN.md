@@ -21,7 +21,7 @@ Template:
 | 2 Scaffold and the node move | 5 | 3 | 1 |
 | 3 Beyond a local network | 2 | 0 | 0 |
 | 4 Easy to install | 5 | 3 | 2 |
-| 5 Proof | 3 | 3 | 2 |
+| 5 Proof | 4 | 3 | 2 |
 | 6 Coordination | 1 | 0 | 0 |
 | **Total** | | **13** | **7** |
 

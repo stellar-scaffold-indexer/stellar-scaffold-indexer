@@ -38,7 +38,7 @@ Rust 2024 (minimum 1.89) | SQLite via `rusqlite` (bundled) | `tiny_http` server 
 | `track` and `track --from-scaffold` | `src/track.rs`, `src/scaffold.rs` |
 | keeping URLs and keys out of output | `src/redact.rs` |
 | commands and the poll loop | `src/main.rs` |
-| the real-node check | `scripts/e2e-local.sh` |
+| the real-node checks | `scripts/e2e-local.sh`, `scripts/e2e-recovery.sh` |
 
 ## Known limits that shape design
 

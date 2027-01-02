@@ -81,6 +81,7 @@ Today `cargo install` compiles for 5 to 12 minutes.
 - [ ] 5.1 One command that runs the whole story on a local network and prints what happened (M)
 - [ ] 5.2 Publish the test counts in the README, generated so they cannot go stale (S)
 - [ ] 5.3 Say in the README which Scaffold, node and CLI versions each release was tried with (S)
+- [x] 5.4 The killed indexer and the cut connection can be repeated by anyone against a real node, and CI runs it (2 January 2027)
 
 ## Phase 6: coordination
 

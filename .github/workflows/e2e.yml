@@ -11,7 +11,7 @@ on:
       - "src/**"
       - "Cargo.toml"
       - "Cargo.lock"
-      - "scripts/e2e-local.sh"
+      - "scripts/**"
       - ".github/workflows/e2e.yml"
   schedule:
     - cron: "17 5 * * 1"
@@ -40,3 +40,5 @@ jobs:
           echo "$(dirname "$BIN")" >> "$GITHUB_PATH"
       - run: stellar --version
       - run: bash scripts/e2e-local.sh
+      - name: Kill the indexer and cut it off from the node
+        run: bash scripts/e2e-recovery.sh
