@@ -11,20 +11,70 @@
 ![Status](https://img.shields.io/badge/status-early%2C%20not%20audited-orange)
 [![Licence](https://img.shields.io/badge/licence-Apache--2.0-lightgrey)](LICENSE)
 
-**Documentation:** [Why it matters](#why-it-matters) · [See it work](#see-it-work) · [Install](#install) · [Use](#use) · [HTTP API](#http-api) · [Architecture](docs/ARCHITECTURE.md) ·
+**Documentation:** [Why this exists](#why-this-exists) · [What you get](#what-you-get) · [What it is and isn't](#what-it-is-and-what-it-isnt) · [See it work](#see-it-work) · [Install](#install) · [Use](#use) · [HTTP API](#http-api) · [Architecture](docs/ARCHITECTURE.md) ·
 [Limitations](docs/LIMITATIONS.md) · [Roadmap](ROADMAP.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-**Built for Stellar.** A [Scaffold Stellar](https://github.com/stellar-scaffold/cli) extension, written in Rust, that keeps your Soroban contracts' events in a local SQLite database and serves them to your frontend, with TypeScript types generated from each contract's own event declarations. Tried on a local network, testnet and futurenet; mainnet is untried. Not audited.
+**Built for Stellar. Local Soroban event indexing for [Scaffold Stellar](https://github.com/stellar-scaffold/cli) projects.**
 
-It answers [stellar-scaffold/cli#164](https://github.com/stellar-scaffold/cli/issues/164), "Collaborate with indexing solution to implement as an extension".
+An extension, written in Rust, that collects your contracts' events from Stellar RPC, keeps them in a SQLite database
+on your machine, and serves them to your app over a local HTTP API, with TypeScript types generated from each
+contract's own event declarations. Tried on a local network, testnet and futurenet; mainnet is untried. Not audited.
 
-## Why it matters
+## Why this exists
 
-**By default, a Stellar RPC server keeps only about 7 days of your contract's events. After that, your app can't ask it for them.** An app that wants to show last month's activity has to have saved it. This extension does the saving: it runs beside your Scaffold project, keeps each event in a database on your machine, and hands it to your frontend. Run it at least once inside that window and it carries on where it stopped. If it was off for longer, it tells you which ledgers it could not read.
+A Soroban contract tells the outside world what happened by emitting events: a payment, a vote, a move in a game. Apps
+need to show them.
+
+**By default, a Stellar RPC server keeps only about 7 days of events. After that, your app can't ask it for them.**
+Providers can keep more, but an app that wants its own history has to save it. Doing that by hand means writing the
+polling, paging, decoding, storage and restart handling yourself, and that code has a quiet way to fail: resume after
+downtime from a position older than the server keeps, and events are missed with no signal
+([js-stellar-sdk#1618](https://github.com/stellar/js-stellar-sdk/issues/1618)).
+
+Scaffold Stellar's own tracker asks for indexing as an extension
+([stellar-scaffold/cli#164](https://github.com/stellar-scaffold/cli/issues/164), still open). This project is an answer
+to it: it does that job once, inside the Scaffold workflow you already run.
+
+Run it at least once inside the server's window and it carries on where it stopped. If it was off for longer, it tells
+you which ledgers it could not read.
 
 <p align="center"><img src="docs/demo.svg" alt="A contract is called and the indexer saves the event. The indexer is stopped, the contract is called again, and after a restart both events are there." width="860"></p>
 
 A replay of a real run on testnet, 1 January 2027, with output shortened. [The first call](https://stellar.expert/explorer/testnet/tx/fd8d5c344e272bd93e0282072a99f80e41b5857cda6e8056a951688f103f8bd2) was made while the indexer was running, [the second](https://stellar.expert/explorer/testnet/tx/8004593f8c9a808a3ae8861001158351feca64f3a1f4b283cef3ed431daae095) while it was off.
+
+## What you get
+
+- **No setup per contract.** After each deploy, Scaffold hands the extension the contract id, its Wasm and the RPC URL. The extension starts tracking the contract and reads the event declarations from its spec.
+- **Durable.** Events and the scan position are saved together in one transaction, so a restart resumes exactly where it stopped: no duplicates, no misses.
+- **Gaps are reported, never silent.** Before every request the indexer checks the oldest ledger the node still holds. If its position is older, the skipped ledger range is stored as a gap, logged as a warning, and returned by `/status` until those ledgers are read (after a `rescan`, against a node that still has them). This also catches providers that answer an out-of-range request with an empty success instead of an error.
+- **Decoded with the contract's own spec.** Events are matched to the contract's `#[contractevent]` declarations using the same rules as `parseEvent` in js-stellar-sdk, and stored with their params by name. Events that match no declaration are kept raw, never dropped.
+- **Follows redeploys.** A fresh deploy replaces the previous deployment of the same contract; a network reset (restarted local quickstart, testnet reset) is detected and the stale contract is no longer polled.
+- **Typed frontend queries.** Each deploy writes `app-lib/indexer/<contract>.ts` with an interface per event and a small client for the local API. (A contract named `client` gets `client.contract.ts`, because `client.ts` is that shared client.)
+
+## What makes it different
+
+- **It is part of the Scaffold project.** You add two lines to `scaffold.yml`; each contract Scaffold deploys is
+  tracked from then on. There is no database server, container or account to set up: you run one command beside your
+  dev server.
+- **What it has collected stays with you,** in one SQLite file, after the RPC server has dropped it.
+- **Missing history is said,** not hidden: as a gap in `/status`, in the log and in the generated client.
+- **You read stored events with types.** The Stellar SDK's generated bindings can also type and parse an event, but
+  they do not keep it. Here the types describe what you query back from the database.
+
+## What it is, and what it isn't
+
+It is a development tool for apps built with Scaffold Stellar, sized for one developer's machine and small apps.
+
+It is **not**:
+
+- a replacement for general-purpose indexers (for example [SoroTrail](https://github.com/sorotrail/SoroTrail)), hosted
+  indexing services or production data infrastructure;
+- an index of contract state, balances or transaction history: only events;
+- a way to recover events the RPC server has already dropped;
+- proven on mainnet.
+
+You may not need it if you only show events from the last few days, which `getEvents` already gives you, or if your app
+can use an archival RPC provider's longer history (the Stellar SDK has a beta `queryEvents` method for it).
 
 ## See it work
 
@@ -90,26 +140,14 @@ export function evtestEvents(options?: IndexerOptions) {
 
 In a Scaffold project you don't run `track` yourself: the deploy hook does it. Testnet is reset from time to time, and the links above stop working when that happens.
 
-## How it handles that
-
-RPC's `getEvents` has no push channel. So without something like this, every dapp that shows event history either polls from the browser (seeing only what happens while the tab is open) or writes its own poll loop with cursor bookkeeping. That loop has a silent failure mode, described in [js-stellar-sdk#1618](https://github.com/stellar/js-stellar-sdk/issues/1618): resume after downtime with a position older than the node's retention window, and events are missed with no signal.
-
-This extension does that job once, inside the Scaffold build:
-
-- **No setup per contract.** After each deploy, Scaffold hands the extension the contract id, its Wasm and the RPC URL. The extension starts tracking the contract and reads the event declarations from its spec.
-- **Durable.** Events and the scan position are saved together in one transaction, so a restart resumes exactly where it stopped: no duplicates, no misses.
-- **Gaps are reported, never silent.** Before every request the indexer checks the oldest ledger the node still holds. If its position is older, the skipped ledger range is stored as a gap, logged as a warning, and returned by `/status` until those ledgers are read (after a `rescan`, against a node that still has them). This also catches providers that answer an out-of-range request with an empty success instead of an error.
-- **Decoded with the contract's own spec.** Events are matched to the contract's `#[contractevent]` declarations using the same rules as `parseEvent` in js-stellar-sdk, and stored with their params by name. Events that match no declaration are kept raw, never dropped.
-- **Follows redeploys.** A fresh deploy replaces the previous deployment of the same contract; a network reset (restarted local quickstart, testnet reset) is detected and the stale contract is no longer polled.
-- **Typed frontend queries.** Each deploy writes `app-lib/indexer/<contract>.ts` with an interface per event and a small client for the local API. (A contract named `client` gets `client.contract.ts`, because `client.ts` is that shared client.)
-
 ## Install
 
 ```sh
 cargo install --git https://github.com/stellar-scaffold-indexer/stellar-scaffold-indexer --tag v0.2.4 --locked
 ```
 
-This installs the latest release, with the dependency versions it was tested with. It puts `stellar-scaffold-indexer` on your `PATH`, where Scaffold finds it. It compiles from source, which took between 5.5 and 12 minutes on a modest machine (Linux, 2 build jobs; the longer time was with other builds running).
+This installs the latest release, with the dependency versions it was tested with. Fixes made since, including two
+dependency security updates, are listed under "Unreleased" in the [changelog](CHANGELOG.md). It puts `stellar-scaffold-indexer` on your `PATH`, where Scaffold finds it. It compiles from source, which took between 5.5 and 12 minutes on a modest machine (Linux, 2 build jobs; the longer time was with other builds running).
 
 ## Use
 
@@ -245,7 +283,10 @@ Integers wider than 32 bits are decimal strings, bytes are hex, addresses are st
 - Scaffold fires no hook for contracts pinned by `id`, so they are not tracked automatically: register each one with `track`. The extension does not read `scaffold.yml` to find them.
 - User-defined types inside events are written into the TypeScript client when the contract's spec defines them: structs become interfaces (tuple structs, arrays), enums a union of their numbers, unions `["Case", ...values]` tuples. A type the spec does not define stays `unknown`.
 - Events are stored as decoded when they were indexed. A newer version does not re-decode them; to get a new decoding, delete `.scaffold-indexer/` and index again (only possible for history the node still holds).
-- One poll loop and a single-threaded HTTP server: sized for development and small apps.
+- One poll loop and a single-threaded HTTP server: sized for development and small apps. The server has no limits yet
+  on slow or oversized local requests, and no authentication.
+- The database only grows: nothing prunes it yet.
+- Mainnet has never been run. What has and has not been checked is listed in [docs/LIMITATIONS.md](docs/LIMITATIONS.md).
 
 ## Develop
 

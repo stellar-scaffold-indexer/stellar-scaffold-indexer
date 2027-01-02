@@ -74,6 +74,7 @@ Today `cargo install` compiles for 5 to 12 minutes.
 - [ ] 4.4 A guide that starts from a fresh `stellar scaffold init`, adds an event to the example contract, and reads it from the frontend (S)
 - [ ] 4.5 A short recording of that workflow (S, made by the maintainer)
 - [x] 4.6 The README opens with why it matters and a replay of a real testnet run: an event saved while the indexer runs, and one sent while it is off (S, 2027-01-01)
+- [x] 4.7 The README says near the top why the extension exists, what it offers, how it differs and what it is not (S, 2027-01-02)
 
 ## Phase 5: proof anyone can repeat
 
